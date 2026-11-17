@@ -13,6 +13,15 @@ Edited deliberately when priorities change; not automatically overwritten each s
 - [ ] Phase 4: independent account/local tracking, schedules, compact expander and 20-turn chart.
 - [ ] Phase 5: standalone details, packaging/hardening and final resource measurements.
 
+## Portable sign-in packaging
+
+Added with user approval on 2026-11-17; planned, not implemented or verified.
+
+- [ ] Bundle the official GitHub CLI (`gh`) distribution app-locally with the tray and invoke it by explicit path, so sign-in does not require a separate installation or PATH changes. Do not replace an existing system CLI installation or bundle credentials.
+- [ ] Pin the CLI version, verify the downloaded distribution's checksum against trusted release metadata, and include required license notices.
+- [ ] Define CLI security-update/version maintenance alongside tray releases.
+- [ ] Verify the packaged app on a clean Windows machine without `gh` on PATH: browser sign-in, secure credential storage, account switching/removal and logout. Report unsupported credential formats explicitly; no plaintext fallback.
+
 ## Deferred theme and accessibility validation
 
 Low priority, deferred by the user on 2026-11-12. These remaining checks are not current Phase 5 blockers; they are unverified, not passed. The verified Escape/focus behaviour and normal-state Dark row/popup readability remain recorded in `PHASE_PLAN.md`.

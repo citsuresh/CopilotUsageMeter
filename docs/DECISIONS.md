@@ -272,3 +272,9 @@ Solution, project graph, architecture guards, WPF entry scaffold and real VSIX p
 - Rationale: reduce horizontal space without hiding small consumption changes. Abbreviating both figures was rejected by the user.
 - Limits: the new stacked label has not been exercised live in Exp; screenshots predate this change.
 - Addendum (user-approved): overlay a subtle 1-DIP horizontal divider between the two lines using the existing theme/high-contrast edge brush. The decorative divider is not hit-testable and adds no width or height; exact tooltip and accessible-summary wording remain unchanged.
+
+## 2026-11-17 - Compact meters absorb spare row width
+
+- Decision (user-reported unused space): use flexible grid columns for the GitHub meter and, in wide rows, the local split. Figures, actions, labels and turn bars retain natural widths. The existing tier-specific meter widths become minimums; natural-width measurement still reserves room for the newest readable turns before meters expand.
+- Rationale: fixed-width meters in a horizontal stack left an empty tail whenever only a few turn bars were available or slots reached their 16-DIP cap. Expanding the meters uses the row without turning a short chat into oversized bars or inventing turns. Listen for the content column's actual size change so bar capacity uses its arranged width.
+- Verification: VSIX build, 72 focused presentation tests and 145 offscreen checks of the real built view passed; the previous installed Exp build fails the same trailing-space check. No deployment or live Visual Studio appearance verification.

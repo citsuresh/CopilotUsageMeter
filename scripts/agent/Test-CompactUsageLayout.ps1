@@ -1,0 +1,184 @@
+<#
+.SYNOPSIS
+  Checks the real built compact usage row offscreen with invented numeric fixtures.
+.PARAMETER AssemblyPath
+  Path to the built CopilotUsageMeter.Panel.Vsix.dll.
+.PARAMETER VsRoot
+  Visual Studio installation root, used only to resolve SDK assemblies.
+.PARAMETER Widths
+  Row widths in DIPs, exercised in both directions across the layout tiers.
+.PARAMETER TurnCounts
+  Recorded turn counts to exercise, including short and capped charts.
+.PARAMETER Tolerance
+  Allowed layout rounding error in DIPs.
+.NOTES
+  Read-only. Run in a fresh Windows PowerShell -STA process. No windows, accounts,
+  history, settings or files are changed; no Visual Studio instance is accessed.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$AssemblyPath,
+    [Parameter(Mandatory)][string]$VsRoot,
+    [ValidateNotNullOrEmpty()][double[]]$Widths = @(280, 329, 330, 360, 394, 500, 559, 560, 626, 800, 1024),
+    [ValidateNotNullOrEmpty()][int[]]$TurnCounts = @(0, 1, 4, 20, 25),
+    [ValidateRange(0, 2)][double]$Tolerance = 0.1
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') { throw 'Run this script with powershell.exe -STA.' }
+if (@($Widths | Where-Object { $_ -le 0 -or [double]::IsInfinity($_) -or [double]::IsNaN($_) }).Count) { throw 'Widths must be finite and positive.' }
+if (@($TurnCounts | Where-Object { $_ -lt 0 }).Count) { throw 'TurnCounts must be non-negative.' }
+$assemblyFile = (Resolve-Path $AssemblyPath).Path
+$ide = Join-Path (Resolve-Path $VsRoot).Path 'Common7\IDE'
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Reflection;
+public static class CompactLayoutAssemblyResolver
+{
+    public static string[] Directories;
+    public static void Attach() { AppDomain.CurrentDomain.AssemblyResolve += Resolve; }
+    public static void Detach() { AppDomain.CurrentDomain.AssemblyResolve -= Resolve; }
+    public static Assembly Resolve(object sender, ResolveEventArgs args)
+    {
+        var name = new AssemblyName(args.Name).Name + ".dll";
+        foreach (var directory in Directories)
+        {
+            var path = Path.Combine(directory, name);
+            if (File.Exists(path)) return Assembly.LoadFrom(path);
+        }
+        return null;
+    }
+}
+'@
+[CompactLayoutAssemblyResolver]::Directories = @(
+    (Split-Path $assemblyFile), (Join-Path $ide 'PublicAssemblies'), (Join-Path $ide 'PrivateAssemblies'), $ide
+)
+[CompactLayoutAssemblyResolver]::Attach()
+try {
+    $assembly = [Reflection.Assembly]::LoadFrom($assemblyFile)
+    $viewType = $assembly.GetType('CopilotUsageMeter.Panel.Vsix.CompactUsageView', $true)
+    foreach ($dependency in 'CopilotUsageMeter.Contracts.dll', 'CopilotUsageMeter.Client.dll') {
+        $null = [Reflection.Assembly]::LoadFrom((Join-Path (Split-Path $assemblyFile) $dependency))
+    }
+    $flags = [Reflection.BindingFlags]'Instance,NonPublic'
+    $contentField = $viewType.GetField('content', $flags)
+    $send = [Action[object]]{ param($message) throw 'An offscreen layout check must not send commands.' }
+    $fault = [Action[Exception]]{ param($exception) throw $exception }
+    $checks = 0
+    $sequence = @($Widths) + @($Widths | Sort-Object -Descending)
+    foreach ($turnCount in $TurnCounts) {
+        $now = [DateTimeOffset]::UtcNow
+        $snapshot = New-Object CopilotUsageMeter.Contracts.UsageSnapshot
+        $snapshot.Account.Status = 'available'
+        $snapshot.Account.Allowance = 100000
+        $snapshot.Account.Consumed = 17930
+        $snapshot.Account.Remaining = 82070
+        $snapshot.Account.AsOfUtc = $now
+        $snapshot.Local.Status = 'available'
+        $snapshot.Local.OverallCredits = 6157
+        $snapshot.Local.RepositoryCredits = 6000
+        $snapshot.Local.CurrentChat.Status = 'available'
+        $snapshot.Local.CurrentChat.TotalCredits = 16
+        $turns = @()
+        for ($index = 0; $index -lt $turnCount; $index++) {
+            $turn = New-Object CopilotUsageMeter.Contracts.CurrentChatTurnUsage
+            $turn.TurnIndex = $index
+            $turn.Credits = $index + 0.125
+            $turn.TimestampUtc = $now.AddMinutes($index - $turnCount)
+            $turns += $turn
+        }
+        $snapshot.Local.CurrentChat.Turns = $turns
+        $view = [Activator]::CreateInstance($viewType, [object[]]@($send, $null, $fault))
+        $view.Update($snapshot, $true, 'Connected', $null, $false)
+        foreach ($width in $sequence) {
+            $view.Width = $width
+            $view.Measure((New-Object Windows.Size($width, 60)))
+            $view.Arrange((New-Object Windows.Rect(0, 0, $width, 60)))
+            $view.UpdateLayout()
+            $content = $contentField.GetValue($view)
+            $previousRight = 0.0
+            foreach ($child in $content.Children) {
+                $left = $child.TranslatePoint((New-Object Windows.Point(0, 0)), $content).X
+                $right = $left + $child.ActualWidth
+                if ($left -lt ($previousRight - $Tolerance) -or $right -gt ($content.ActualWidth + $Tolerance)) {
+                    throw "Clipped/overlapping row item at width=$width turns=$turnCount left=$left right=$right content=$($content.ActualWidth)."
+                }
+                $previousRight = $right
+            }
+            $last = $content.Children[$content.Children.Count - 1]
+            $gap = $content.ActualWidth - $previousRight - $last.Margin.Right
+            if ([Math]::Abs($gap) -gt $Tolerance) { throw "Unused trailing width=$gap at width=$width turns=$turnCount." }
+            $meters = @($content.Children | Where-Object {
+                [Windows.Automation.AutomationProperties]::GetName($_) -like 'GitHub credits *' -or
+                [Windows.Automation.AutomationProperties]::GetName($_) -like 'Local use *'
+            })
+            $expectedMeters = 1
+            if ($width -ge 560) { $expectedMeters = 2 }
+            if ($meters.Count -ne $expectedMeters) { throw "Missing meters at width=$width turns=$turnCount." }
+            $strips = @($content.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] })
+            if ($width -lt 330 -and $strips.Count) { throw 'Narrow rows must not show turn bars.' }
+            if ($strips.Count) {
+                $buttons = @($strips[0].Children)
+                if ($buttons.Count -lt 4 -or $buttons.Count -gt 20 -or $buttons.Count -gt $turnCount) { throw 'Incorrect visible turn count.' }
+                for ($barIndex = 0; $barIndex -lt $buttons.Count; $barIndex++) {
+                    $button = $buttons[$barIndex]
+                    $slot = $button.ActualWidth + $button.Margin.Left + $button.Margin.Right
+                    if ($slot -lt (6 - $Tolerance) -or $slot -gt (16 + $Tolerance)) { throw "Turn slot out of range: $slot." }
+                    $turnIndex = $turnCount - $buttons.Count + $barIndex
+                    $tooltip = [Windows.Automation.AutomationProperties]::GetName($button)
+                    if ($tooltip -notlike "Turn $turnIndex`:*") { throw "Wrong newest-turn ordering: $tooltip." }
+                    if ($button.ToolTip.Content -ne $tooltip) { throw 'Turn tooltip lost its exact accessible text.' }
+                }
+            }
+            if ($turnCount -ge 4 -and $width -ge 394 -and -not $strips.Count) { throw 'Roomy rows must show the available turn chart.' }
+            $checks++
+        }
+        $content = $contentField.GetValue($view)
+        $first = $content.Children[0]
+        $view.Update($snapshot, $true, 'Connected', $null, $false)
+        if (-not [object]::ReferenceEquals($first, $content.Children[0])) { throw 'An unchanged update rebuilt the row.' }
+        $checks++
+        $stateWidth = [Math]::Max(800, ($Widths | Measure-Object -Maximum).Maximum)
+        foreach ($state in 'paused', 'stale', 'signed-out', 'unavailable', 'offline', 'mismatch') {
+            $snapshot.IsPaused = $state -eq 'paused'
+            $snapshot.Account.Status = 'available'
+            $snapshot.Account.AsOfUtc = $now
+            if ($state -eq 'stale') { $snapshot.Account.AsOfUtc = $now.AddHours(-1) }
+            if ($state -eq 'signed-out' -or $state -eq 'unavailable') { $snapshot.Account.Status = $state }
+            $isConnected = $state -ne 'offline' -and $state -ne 'mismatch'
+            $status = 'Connected'
+            if ($state -eq 'offline') { $status = 'Reconnecting' }
+            if ($state -eq 'mismatch') { $status = [CopilotUsageMeter.Client.PipeUsageClient]::VersionMismatchStatus }
+            $view.Update($snapshot, $isConnected, $status, $null, $false)
+            $view.Width = $stateWidth
+            $view.Measure((New-Object Windows.Size($stateWidth, 60)))
+            $view.Arrange((New-Object Windows.Rect(0, 0, $stateWidth, 60)))
+            $view.UpdateLayout()
+            $content = $contentField.GetValue($view)
+            $previousRight = 0.0
+            foreach ($child in $content.Children) {
+                $left = $child.TranslatePoint((New-Object Windows.Point(0, 0)), $content).X
+                $right = $left + $child.ActualWidth
+                if ($left -lt ($previousRight - $Tolerance) -or $right -gt ($content.ActualWidth + $Tolerance)) {
+                    throw "Clipped/overlapping $state row item with turns=$turnCount."
+                }
+                $previousRight = $right
+            }
+            $menu = $viewType.GetField('menu', $flags).GetValue($view)
+            if ($menu.IsEnabled -ne $isConnected) { throw "Incorrect action availability in $state state." }
+            if ($state -eq 'signed-out' -and -not @($content.Children | Where-Object {
+                $_ -is [Windows.Controls.Button] -and [Windows.Automation.AutomationProperties]::GetName($_) -eq 'Sign in'
+            }).Count) { throw 'Signed-out row lost its Sign in action.' }
+            if ($state -eq 'mismatch' -and -not @($content.Children | Where-Object {
+                $_ -is [Windows.Controls.TextBlock] -and $_.Text -eq 'Update needed'
+            }).Count) { throw 'Mismatch row lost its Update needed label.' }
+            $checks++
+        }
+    }
+    Write-Output "PASS: $checks real-view layout checks (growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states)."
+}
+finally {
+    [CompactLayoutAssemblyResolver]::Detach()
+}

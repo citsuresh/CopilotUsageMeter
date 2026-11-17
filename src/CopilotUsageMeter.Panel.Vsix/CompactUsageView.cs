@@ -62,7 +62,7 @@ namespace CopilotUsageMeter.Panel.Vsix
         private readonly Border card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Margin = new Thickness(1) };
         // Fills the card inside its border so the problem tint reaches the edges.
         private readonly Border tintLayer = new Border { CornerRadius = new CornerRadius(2) };
-        private readonly StackPanel content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Grid content = new Grid { VerticalAlignment = VerticalAlignment.Center };
         private readonly Button chevron;
         private readonly Button menu;
         private readonly Popup popup;
@@ -139,6 +139,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             };
             root.Children.Add(popup);
             SizeChanged += (_, _) => Rebuild(force: false);
+            content.SizeChanged += (_, _) => Rebuild(force: false);
             card.SetResourceReference(Border.BackgroundProperty, Microsoft.VisualStudio.PlatformUI.CommonControlsColors.TextBoxBackgroundBrushKey);
             tintLayer.Child = root;
             card.Child = tintLayer;
@@ -283,20 +284,22 @@ namespace CopilotUsageMeter.Panel.Vsix
         private void BuildRow(Tier tier, int barCount)
         {
             content.Children.Clear();
+            content.ColumnDefinitions.Clear();
             var level = display.Level;
             if (level == GitHubLevel.SignedOut)
             {
-                content.Children.Add(Label("Not signed in", bold: true));
-                content.Children.Add(LinkButton("Sign in", () => send(new ProtocolMessage { Type = "SignIn" })));
-                content.Children.Add(RefreshButton(11, 3, new Thickness(RowGap, 0, 0, 0)));
+                AddRowItem(Label("Not signed in", bold: true));
+                AddRowItem(LinkButton("Sign in", () => send(new ProtocolMessage { Type = "SignIn" })));
+                AddRowItem(RefreshButton(11, 3, new Thickness(RowGap, 0, 0, 0)));
             }
             else
             {
-                var meter = Meter(display, tier == Tier.Wide ? 80 : tier == Tier.Medium ? 70 : 60, 8);
+                var meter = Meter(display, 0, 8);
+                meter.MinWidth = tier == Tier.Wide ? 80 : tier == Tier.Medium ? 70 : 60;
                 meter.Margin = new Thickness(0, 0, 4, 0);
-                content.Children.Add(meter);
-                content.Children.Add(RefreshButton(11, 3, new Thickness(0, 0, RowGap, 0)));
-                if (level == GitHubLevel.Over) content.Children.Add(Badge());
+                AddRowItem(meter, stretch: true);
+                AddRowItem(RefreshButton(11, 3, new Thickness(0, 0, RowGap, 0)));
+                if (level == GitHubLevel.Over) AddRowItem(Badge());
                 var hasFigures = display.UsedFraction.HasValue;
                 var text = Label(display.GitHubCompactHeadline, bold: true);
                 FrameworkElement headline = text;
@@ -321,7 +324,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                     headline = fraction;
                 }
                 headline.ToolTip = display.GitHubSummary + (display.StateNote.Length > 0 ? " · " + display.StateNote : "");
-                content.Children.Add(headline);
+                AddRowItem(headline);
             }
             var rowSeverity = RowSeverity();
             var showPaused = connected && display.IsPaused;
@@ -329,27 +332,28 @@ namespace CopilotUsageMeter.Panel.Vsix
             {
                 var tip = !connected ? (mismatch ? UsageDisplay.VersionMismatchTitle + ". " + UsageDisplay.VersionMismatchDetail(ExtensionVersion) : "Usage tray is not running. Start Copilot Usage Meter from the Windows tray or Start menu. Figures are not updating.") : display.HasProblem ? display.ProblemTooltip : display.IsStale ? display.StateNote : "";
                 if (showPaused) tip = (tip.Length > 0 ? tip + "\n" : "") + PausedTooltip;
-                content.Children.Add(ProblemBadge(rowSeverity == ProblemSeverity.Error ? Red : Orange, tip, new Thickness(RowGap, 0, 0, 0)));
+                AddRowItem(ProblemBadge(rowSeverity == ProblemSeverity.Error ? Red : Orange, tip, new Thickness(RowGap, 0, 0, 0)));
             }
             if (!connected)
             {
-                content.Children.Add(Label(UsageDisplay.NotConnectedNote(mismatch), muted: true, margin: new Thickness(RowGap, 0, 0, 0)));
+                AddRowItem(Label(UsageDisplay.NotConnectedNote(mismatch), muted: true, margin: new Thickness(RowGap, 0, 0, 0)));
                 return;
             }
-            if (display.IsStale) content.Children.Add(Label(display.StateNote, muted: true, margin: new Thickness(RowGap, 0, 0, 0)));
+            if (display.IsStale) AddRowItem(Label(display.StateNote, muted: true, margin: new Thickness(RowGap, 0, 0, 0)));
             if (tier == Tier.Wide)
             {
-                var pill = Pill(display, 80, 8);
+                var pill = Pill(display, 0, 8);
+                pill.MinWidth = 80;
                 pill.Margin = new Thickness(RowGap * 2, 0, 6, 0);
-                content.Children.Add(pill);
-                content.Children.Add(Label(display.LocalAvailable
+                AddRowItem(pill, stretch: true);
+                AddRowItem(Label(display.LocalAvailable
                     ? (display.HasChat ? display.ChatText + " · " : "") + "Local " + display.LocalTotalText.Replace(" total", "")
                     : "Local unavailable"));
             }
             else if (display.HasChat)
             {
-                content.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Red, Margin = new Thickness(RowGap * 2, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-                content.Children.Add(Label(display.ChatText));
+                AddRowItem(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Red, Margin = new Thickness(RowGap * 2, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+                AddRowItem(Label(display.ChatText));
             }
             if (barCount > 0)
             {
@@ -359,9 +363,16 @@ namespace CopilotUsageMeter.Panel.Vsix
                 var slot = BarSlot(tier, barCount);
                 var gap = slot <= 8 ? 0.5 : 1;
                 for (var index = 0; index < visible.Length; index++) strip.Children.Add(BarButton(visible[index], index, visible.Length, slot - gap, 24, gap));
-                content.Children.Add(strip);
-                if (tier == Tier.Wide) content.Children.Add(Label(display.LastText, muted: true));
+                AddRowItem(strip);
+                if (tier == Tier.Wide) AddRowItem(Label(display.LastText, muted: true));
             }
+        }
+
+        private void AddRowItem(FrameworkElement item, bool stretch = false)
+        {
+            Grid.SetColumn(item, content.ColumnDefinitions.Count);
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            content.Children.Add(item);
         }
 
         private void TogglePopup()
