@@ -345,7 +345,8 @@ internal sealed class TrayHost : IDisposable
         lock (refreshGate)
         {
             started = refreshActivity.Set(source, active);
-            changed = state.SetRefreshing(refreshActivity.IsRefreshing);
+            var accountRefreshing = refreshActivity.IsSourceRefreshing("account");
+            changed = state.SetRefreshing(accountRefreshing || refreshActivity.IsRefreshing, accountRefreshing);
         }
         if (changed) RequestPublication();
         if (active && started) _ = SyncRefreshingLaterAsync();

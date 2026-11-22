@@ -314,6 +314,32 @@ public sealed class UsageDisplayTests
         Assert.Equal(expected, UsageDisplay.BarCountFor(width, available));
 
     [Theory]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(true, false, false, false, false, false)]
+    [InlineData(true, false, false, true, true, true)]
+    [InlineData(true, true, false, true, false, true)]
+    [InlineData(true, false, true, true, false, true)]
+    [InlineData(true, true, false, false, false, true)]
+    [InlineData(true, false, true, false, false, true)]
+    [InlineData(false, false, false, true, true, false)]
+    [InlineData(false, true, true, true, true, false)]
+    public void CompactProgressKeepsLocalTrackingQuiet(bool connected, bool manual, bool waiting,
+        bool refreshing, bool accountRefreshing, bool expected)
+    {
+        var snapshot = new UsageSnapshot { IsRefreshing = refreshing, IsAccountRefreshing = accountRefreshing };
+        Assert.Equal(expected, UsageDisplay.ShowRefreshProgress(snapshot, connected, manual, waiting));
+    }
+
+    [Fact]
+    public void MissingSnapshotDoesNotAnimateUnlessAUserActionIsWaiting()
+    {
+        Assert.False(UsageDisplay.ShowRefreshProgress(null, true, false, false));
+        Assert.True(UsageDisplay.ShowRefreshProgress(null, true, true, false));
+        Assert.True(UsageDisplay.ShowRefreshProgress(null, true, false, true));
+        Assert.False(UsageDisplay.ShowRefreshProgress(null, false, true, true));
+    }
+
+    [Theory]
     [InlineData(0, 24, 4, 4)]
     [InlineData(1, 24, 4, 24)]
     [InlineData(0.25, 24, 4, 14)]

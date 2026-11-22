@@ -323,7 +323,8 @@ namespace CopilotUsageMeter.Panel.Vsix
             var snapshot = client.Snapshot;
             var waiting = awaitedRefreshCount.HasValue && snapshot != null && !snapshot.IsPaused && snapshot.RefreshCount <= awaitedRefreshCount.Value && DateTime.UtcNow < awaitUntil;
             if (!waiting) awaitedRefreshCount = null;
-            view.Update(snapshot, connected, client.Status, notes.Count == 0 ? null : string.Join(" ", notes), manualRefreshes > 0 || waiting || snapshot?.IsRefreshing == true);
+            view.Update(snapshot, connected, client.Status, notes.Count == 0 ? null : string.Join(" ", notes),
+                UsageDisplay.ShowRefreshProgress(snapshot, connected, manualRefreshes > 0, waiting));
             if (parent == null) statusBar.SetText("Copilot Usage Meter: " + client.Status + "; chat placement unavailable. Tools > Copilot Usage Meter.");
         }
 

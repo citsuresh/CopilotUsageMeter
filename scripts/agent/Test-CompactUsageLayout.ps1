@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Checks the real built compact usage row offscreen with invented numeric fixtures.
+  Checks the real built compact usage row layout and progress offscreen with invented numeric fixtures.
 .PARAMETER AssemblyPath
   Path to the built CopilotUsageMeter.Panel.Vsix.dll.
 .PARAMETER VsRoot
@@ -177,7 +177,30 @@ try {
             $checks++
         }
     }
-    Write-Output "PASS: $checks real-view layout checks (growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states)."
+    $progress = $viewType.GetField('rowProgress', $flags).GetValue($view)
+    $snapshot.IsPaused = $false
+    foreach ($case in @(
+        @{ Connected = $true; Local = $true; Account = $false; Manual = $false; Waiting = $false; Expected = $false },
+        @{ Connected = $true; Local = $true; Account = $true; Manual = $false; Waiting = $false; Expected = $true },
+        @{ Connected = $true; Local = $true; Account = $false; Manual = $false; Waiting = $false; Expected = $false },
+        @{ Connected = $true; Local = $true; Account = $false; Manual = $true; Waiting = $false; Expected = $true },
+        @{ Connected = $true; Local = $true; Account = $false; Manual = $false; Waiting = $false; Expected = $false },
+        @{ Connected = $true; Local = $true; Account = $false; Manual = $false; Waiting = $true; Expected = $true },
+        @{ Connected = $false; Local = $true; Account = $true; Manual = $true; Waiting = $true; Expected = $false },
+        @{ Connected = $true; Local = $false; Account = $false; Manual = $false; Waiting = $false; Expected = $false }
+    )) {
+        $snapshot.IsRefreshing = $case.Local -or $case.Account
+        $snapshot.IsAccountRefreshing = $case.Account
+        $busy = [CopilotUsageMeter.Panel.Core.UsageDisplay]::ShowRefreshProgress($snapshot, $case.Connected, $case.Manual, $case.Waiting)
+        $view.Update($snapshot, $case.Connected, 'Connected', $null, $busy)
+        $visibility = [Windows.Visibility]::Collapsed
+        if ($case.Expected) { $visibility = [Windows.Visibility]::Visible }
+        if ($progress.IsIndeterminate -ne $case.Expected -or $progress.Visibility -ne $visibility) {
+            throw "Incorrect progress state: connected=$($case.Connected) local=$($case.Local) account=$($case.Account) manual=$($case.Manual) waiting=$($case.Waiting)."
+        }
+        $checks++
+    }
+    Write-Output "PASS: $checks real-view checks (growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress and clearing account/manual/chat progress)."
 }
 finally {
     [CompactLayoutAssemblyResolver]::Detach()

@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <Product>Copilot Usage Meter</Product>
-    <Version>0.1.22</Version>
+    <Version>0.1.23</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <Deterministic>true</Deterministic>

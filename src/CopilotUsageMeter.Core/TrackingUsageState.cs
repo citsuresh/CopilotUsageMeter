@@ -13,6 +13,7 @@ namespace CopilotUsageMeter.Core
         private long refreshCount;
         private bool paused;
         private bool refreshing;
+        private bool accountRefreshing;
         private AccountUsage account = new AccountUsage { Status = "signed-out", Unit = "github-premium-interactions" };
         private LocalUsage local = new LocalUsage { Status = "unavailable", RepositoryId = "unavailable" };
         private Dictionary<string, CurrentChatUsage> charts = new Dictionary<string, CurrentChatUsage>(StringComparer.Ordinal);
@@ -25,13 +26,14 @@ namespace CopilotUsageMeter.Core
             lock (gate) { if (paused != value) { paused = value; revision++; } }
         }
 
-        // Returns true when the flag changed, so the caller publishes only real transitions.
-        public bool SetRefreshing(bool value)
+        // Returns true when either flag changed, so overlapping reads still publish account transitions.
+        public bool SetRefreshing(bool value, bool isAccountRefreshing = false)
         {
             lock (gate)
             {
-                if (refreshing == value) return false;
+                if (refreshing == value && accountRefreshing == isAccountRefreshing) return false;
                 refreshing = value;
+                accountRefreshing = isAccountRefreshing;
                 revision++;
                 return true;
             }
@@ -74,6 +76,7 @@ namespace CopilotUsageMeter.Core
                 var result = new UsageSnapshot
                 {
                     HostInstanceId = hostId, Revision = revision, IsDemo = false, IsPaused = paused, IsRefreshing = refreshing,
+                    IsAccountRefreshing = accountRefreshing,
                     RefreshCount = refreshCount, Account = CloneAccount(account), Local = CloneLocal(local)
                 };
                 result.Local.CurrentChat = sessionId != null && charts.TryGetValue(sessionId, out var chat)

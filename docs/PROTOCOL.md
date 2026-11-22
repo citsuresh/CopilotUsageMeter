@@ -49,3 +49,9 @@ Repository context and account login are command-only fields; neither is echoed 
 ## Additive: `CurrentChat.TotalCredits` (2026-11-12)
 
 `Local.CurrentChat.TotalCredits` (nullable decimal) is the whole-chat total, which is not limited to the newest 20 retained turns. Legacy payloads omit it (null, and clients fall back to summing known turn credits). A negative value deserializes to null, and it is cleared with the turns whenever the chat is unavailable. It carries no title, text or identifier; the opaque session id remains request-only.
+
+## Additive: `IsAccountRefreshing` (2026-11-22)
+
+`snapshot.IsAccountRefreshing` (boolean) is true only while a GitHub account read has been active for at least 500 ms. The aggregate `IsRefreshing` keeps its original meaning for tray Full details and older clients. Changes to either flag advance the host revision, including account start/end while a local read remains active. Both flags survive per-client projection and optimistic context changes.
+
+The compact VS row/popup uses account-specific activity plus its own manual-refresh/chat-loading waits, not aggregate local activity. Legacy payloads omit the new flag (false); the new VSIX deliberately keeps unknown automatic activity quiet rather than interpreting the aggregate flag as account work. Manual/chat-loading indication still works with older trays, but automatic account progress requires an updated tray. Older peers ignore the additive field; protocol version stays 1. No schedules, data reads, error handling or privacy fields change.

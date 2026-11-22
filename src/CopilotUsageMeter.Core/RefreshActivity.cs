@@ -31,6 +31,12 @@ namespace CopilotUsageMeter.Core
             }
         }
 
+        public bool IsSourceRefreshing(string source)
+        {
+            lock (gate)
+                return active.TryGetValue(source, out var started) && clock() - started >= MinimumVisible;
+        }
+
         public bool IsRefreshing
         {
             get

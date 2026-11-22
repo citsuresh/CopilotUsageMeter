@@ -112,6 +112,8 @@ namespace CopilotUsageMeter.Contracts
         [DataMember] public long RefreshCount { get; set; }
         // Additive: true while the tray has been reading account or local data for a noticeable time. Older peers ignore it.
         [DataMember] public bool IsRefreshing { get; set; }
+        // Separate account activity lets compact clients keep routine local reads quiet.
+        [DataMember] public bool IsAccountRefreshing { get; set; }
         [DataMember] public AccountUsage Account { get; set; } = new AccountUsage();
         [DataMember] public LocalUsage Local { get; set; } = new LocalUsage();
         [DataMember] public UsageSettings Settings { get; set; } = new UsageSettings();

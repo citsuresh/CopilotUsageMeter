@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Text;
 using CopilotUsageMeter.Client;
 using CopilotUsageMeter.Contracts;
+using CopilotUsageMeter.Core;
 using CopilotUsageMeter.Transport.Pipes;
 
 namespace CopilotUsageMeter.Architecture.Tests;
@@ -108,6 +109,39 @@ public sealed class ActiveContextProtocolTests
         await Until(() => client.Status == "Connected", timeout.Token);
         Assert.Equal(3, client.Snapshot!.Local.OverallCredits);
         Assert.Equal("001/002", client.Snapshot.Local.RepositoryId);
+        await client.StopAsync(); await server.StopAsync();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ContextChangePreservesRefreshFlagsBeforeAndAfterHostProjection(bool refreshing, bool accountRefreshing)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var name = "CopilotUsageMeter.Test." + Guid.NewGuid().ToString("N");
+        var state = new TrackingUsageState("host-001");
+        state.SetRefreshing(refreshing, accountRefreshing);
+        using var server = new UsagePipeServer(
+            () => new NamedPipeServerStream(name, PipeDirection.InOut, 16, PipeTransmissionMode.Byte, PipeOptions.Asynchronous),
+            state.GetSnapshot,
+            (_, _) => Task.FromResult(new ProtocolMessage { Type = "Ack" }),
+            projectContext: state.ProjectContext);
+        using var client = new PipeUsageClient(name);
+        server.Start(); client.Start();
+        await Until(() => client.Status == "Connected", timeout.Token);
+        var firstChange = new TaskCompletionSource<UsageSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SnapshotChanged += snapshot => firstChange.TrySetResult(snapshot);
+        await client.SendAsync(new ProtocolMessage
+        {
+            Type = "SetActiveSession", ActiveSessionId = "00000000-0000-0000-0000-000000000001", RepositoryKey = "001/002"
+        }, timeout.Token);
+        var optimistic = await firstChange.Task.WaitAsync(timeout.Token);
+        Assert.Equal("001/002", optimistic.Local.RepositoryId);
+        Assert.Equal(refreshing, optimistic.IsRefreshing);
+        Assert.Equal(accountRefreshing, optimistic.IsAccountRefreshing);
+        Assert.Equal(refreshing, client.Snapshot!.IsRefreshing);
+        Assert.Equal(accountRefreshing, client.Snapshot.IsAccountRefreshing);
         await client.StopAsync(); await server.StopAsync();
     }
 

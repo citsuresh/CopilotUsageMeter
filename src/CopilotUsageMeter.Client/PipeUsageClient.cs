@@ -220,6 +220,7 @@ namespace CopilotUsageMeter.Client
                         {
                             HostInstanceId = previous.HostInstanceId, Revision = previous.Revision, IsDemo = previous.IsDemo,
                             IsPaused = previous.IsPaused, RefreshCount = previous.RefreshCount, Account = previous.Account, Settings = previous.Settings,
+                            IsRefreshing = previous.IsRefreshing, IsAccountRefreshing = previous.IsAccountRefreshing,
                             Local = new LocalUsage
                             {
                                 Status = previous.Local.Status, RepositoryId = command.RepositoryKey ?? "unavailable",

@@ -129,6 +129,9 @@ namespace CopilotUsageMeter.Panel.Core
 
         public string AccessibleSummary { get; private set; } = "";
 
+        public static bool ShowRefreshProgress(UsageSnapshot? snapshot, bool connected, bool manualRefresh, bool awaitingChat) =>
+            connected && (manualRefresh || awaitingChat || snapshot?.IsAccountRefreshing == true);
+
         // Square-root scale: one very large turn no longer flattens the smaller ones into slivers. Exact values stay in the tooltips.
         public static double BarHeightFor(double fraction, double maxHeight, double minHeight)
         {
