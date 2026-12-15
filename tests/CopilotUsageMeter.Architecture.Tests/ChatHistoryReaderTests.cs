@@ -111,6 +111,30 @@ public sealed class ChatHistoryReaderTests
     }
 
     [Fact]
+    public async Task PartialTokenCountersAreAcceptedButAllIncompleteTokenTotalsAreRejectedNotShownAsZero()
+    {
+        var partial = await Reader(new Runner(Month(Total.Replace("}", ",\"incomplete_requests\":1}")))).ReadAsync(new LocalHistoryRequest(Now), default);
+        Assert.Equal("available", partial.Status);
+        Assert.Equal(21L, partial.Overall!.InputTokens);
+
+        var allIncomplete = Total.Replace("\"input_tokens\":21", "\"input_tokens\":0").Replace("\"output_tokens\":7", "\"output_tokens\":0")
+            .Replace("}", ",\"incomplete_requests\":3}");
+        var rejected = await Reader(new Runner(Month(allIncomplete))).ReadAsync(new LocalHistoryRequest(Now), default);
+        Assert.Equal("history_invalid_data", rejected.ErrorCode);
+        Assert.Null(rejected.Overall);
+    }
+
+    [Fact]
+    public async Task CurrentChatKeepsCreditsButHidesTokenSumsWhenEveryRequestLacksCounters()
+    {
+        var total = "{\"requests\":3,\"input_tokens\":0,\"output_tokens\":0,\"credits\":2.5,\"incomplete_requests\":3}";
+        var result = await Reader(new Runner(Turns("[" + Turn(0, total) + "]", total))).ReadCurrentChatAsync("id-001", default);
+        Assert.Equal("available", result.CurrentChat.Status);
+        Assert.Equal(2.5m, result.Total!.Credits);
+        Assert.Null(result.Total.InputTokens);
+    }
+
+    [Fact]
     public async Task DayCapsRetainAuthoritativeOverallTotalWithoutInventingMissingDays()
     {
         var result = await Reader(new Runner(Month(tail: ",\"truncated\":true"))).ReadAsync(new LocalHistoryRequest(Now), default);

@@ -328,7 +328,8 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
         private static DetailsTotals DetailTotals(TotalFields? value)
         {
             if (value == null || value.Requests == null || value.InputTokens == null || value.OutputTokens == null || value.Chats == null
-                || value.Requests < 0 || value.Credits < 0 || value.InputTokens < 0 || value.OutputTokens < 0 || value.Chats < 0) throw new FormatException();
+                || value.Requests < 0 || value.Credits < 0 || value.InputTokens < 0 || value.OutputTokens < 0 || value.Chats < 0
+                || value.IncompleteRequests < 0 || TokensUnavailable(value)) throw new FormatException();
             return new DetailsTotals
             {
                 Requests = value.Requests.Value, Credits = value.Credits, InputTokens = value.InputTokens.Value,
@@ -364,7 +365,7 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
         private void ReadTurns(Envelope envelope, LocalReadResult result)
         {
             if (envelope.Recorded != true) { result.CurrentChatErrorCode = "history_not_recorded"; return; }
-            var total = Totals(envelope.Total);
+            var total = Totals(envelope.Total, tokensRequired: false);
             if (envelope.Limit != 20 || envelope.ByTurn == null || envelope.Count != envelope.ByTurn.Length || envelope.ByTurn.Length > 20)
                 throw new FormatException();
             var turns = new List<CurrentChatTurnUsage>();
@@ -373,7 +374,7 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
             {
                 if (row == null || !row.TurnIndex.HasValue || row.TurnIndex.Value <= previous || !row.TimestampsComplete.HasValue)
                     throw new FormatException();
-                var usage = Totals(row.Totals);
+                var usage = Totals(row.Totals, tokensRequired: false);
                 var first = Timestamp(row.FirstAt);
                 var last = Timestamp(row.LastAt);
                 if (first > last || (row.TimestampsComplete == true && (first == null || last == null))) throw new FormatException();
@@ -395,15 +396,24 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
             result.CurrentChatErrorCode = null;
         }
 
-        private static LocalUsageTotals Totals(TotalFields? value)
+        // Schema-10 history can lack token counters. When every request in a group lacks them the tool reports a sum of 0,
+        // which carries no information, so such a group is rejected instead of shown as a zero.
+        private static bool TokensUnavailable(TotalFields value) =>
+            value.Requests > 0 && value.IncompleteRequests.HasValue && value.IncompleteRequests >= value.Requests;
+
+        private static LocalUsageTotals Totals(TotalFields? value, bool tokensRequired = true)
         {
-            if (value == null || value.Requests == null || value.InputTokens == null || value.OutputTokens == null
-                || value.Requests < 0 || value.Credits < 0 || value.InputTokens < 0 || value.OutputTokens < 0
+            if (value == null || value.Requests == null || value.Requests < 0 || value.Credits < 0 || value.IncompleteRequests < 0
+                || value.InputTokens < 0 || value.OutputTokens < 0
                 || value.CacheReadTokens < 0 || value.CacheWriteTokens < 0 || value.ReasoningTokens < 0) throw new FormatException();
+            if (tokensRequired && (value.InputTokens == null || value.OutputTokens == null || TokensUnavailable(value))) throw new FormatException();
+            var unavailable = !tokensRequired && TokensUnavailable(value);
             return new LocalUsageTotals
             {
-                Credits = value.Credits, Requests = value.Requests, InputTokens = value.InputTokens, OutputTokens = value.OutputTokens,
-                CacheReadTokens = value.CacheReadTokens, CacheWriteTokens = value.CacheWriteTokens, ReasoningTokens = value.ReasoningTokens
+                Credits = value.Credits, Requests = value.Requests,
+                InputTokens = unavailable ? null : value.InputTokens, OutputTokens = unavailable ? null : value.OutputTokens,
+                CacheReadTokens = unavailable ? null : value.CacheReadTokens, CacheWriteTokens = unavailable ? null : value.CacheWriteTokens,
+                ReasoningTokens = unavailable ? null : value.ReasoningTokens
             };
         }
 
@@ -499,6 +509,7 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
             [JsonProperty("cache_write_tokens")] public long? CacheWriteTokens { get; set; }
             [JsonProperty("reasoning_tokens")] public long? ReasoningTokens { get; set; }
             [JsonProperty("chats")] public long? Chats { get; set; }
+            [JsonProperty("incomplete_requests")] public long? IncompleteRequests { get; set; }
         }
 
         [JsonObject(MemberSerialization.OptIn)]
