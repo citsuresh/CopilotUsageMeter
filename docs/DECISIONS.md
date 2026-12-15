@@ -298,3 +298,5 @@ Solution, project graph, architecture guards, WPF entry scaffold and real VSIX p
 
 - Decision: the bundled `tools\chathistory` CLI is published (self-contained, single-file) from the reviewed toolkit commit 148a0e9 by passing `-ToolkitRoot` explicitly. The repository submodule `external\VsChatHistoryToolkit` is an older dirty tree and must not be the default publish source until its pointer is deliberately updated. The tray does not depend on the user-profile toolkit at run time.
 - Decision: the reader reads `incomplete_requests`. A group whose requests all lack token counters is rejected as history_invalid_data (current-chat totals keep credits and hide token sums); partial groups remain lower bounds. Surfacing a partial flag in the UI needs a contract change and is not designed.
+
+- Update (2026-12-15, user-approved): the `external\VsChatHistoryToolkit` submodule pointer was moved from 676fee4 to the reviewed 148a0e9 after its stale local edits were discarded (backed up as a patch outside the repo), so the script's default publish source and the bundled CLI now match. The earlier "stale submodule" warning applies only to older pointers.
