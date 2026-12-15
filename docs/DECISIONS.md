@@ -300,3 +300,9 @@ Solution, project graph, architecture guards, WPF entry scaffold and real VSIX p
 - Decision: the reader reads `incomplete_requests`. A group whose requests all lack token counters is rejected as history_invalid_data (current-chat totals keep credits and hide token sums); partial groups remain lower bounds. Surfacing a partial flag in the UI needs a contract change and is not designed.
 
 - Update (2026-12-15, user-approved): the `external\VsChatHistoryToolkit` submodule pointer was moved from 676fee4 to the reviewed 148a0e9 after its stale local edits were discarded (backed up as a patch outside the repo), so the script's default publish source and the bundled CLI now match. The earlier "stale submodule" warning applies only to older pointers.
+
+## 2026-12-15 - Detect and prevent a stale bundled chathistory CLI
+
+- Decision: `tools\chathistory` stays git-ignored build output, but staleness is now detected. `scripts\agent\Test-ChatHistoryCli.ps1` runs only the metadata-only `schema` command (an older CLI rejects it with error code `usage`). `Publish-ChatHistoryCli.ps1` runs it after publishing, the Tray build warns on a stale exe, and `Package-Tray.ps1` stops.
+- Decision: `Publish-ChatHistoryCli.ps1` runs `dotnet` from the toolkit folder so the repository `global.json` SDK pin (10.0.403) does not block a step whose project targets .NET 8. Reported on a new machine where that SDK was missing and the stale exe produced "Chat history format not supported".
+- Not decided: auto-publishing the CLI from the build, and a user-profile toolkit fallback, remain out of scope.

@@ -25,6 +25,8 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root 'artifacts' }
 if (-not (Test-Path (Join-Path $root 'tools\chathistory\chathistory.exe'))) {
     throw 'tools\chathistory\chathistory.exe is missing. Run scripts\agent\Publish-ChatHistoryCli.ps1 first.'
 }
+& (Join-Path $PSScriptRoot 'Test-ChatHistoryCli.ps1') | Write-Host
+if ($LASTEXITCODE -ne 0) { throw 'The bundled chathistory.exe is stale; a package would show "Chat history format not supported". Republish it first.' }
 
 $props = Get-Content (Join-Path $root 'Directory.Build.props') -Raw
 if ($props -notmatch '<Version>([^<]+)</Version>') { throw 'Version not found in Directory.Build.props.' }

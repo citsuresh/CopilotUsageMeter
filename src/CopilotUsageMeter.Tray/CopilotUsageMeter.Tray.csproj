@@ -31,4 +31,12 @@
     <Warning Text="Portable chathistory CLI is absent. Publish the toolkit into tools\chathistory before running local tracking; it will otherwise show unavailable." />
   </Target>
 
+  <Target Name="CheckHistoryToolFresh" BeforeTargets="Build" Condition="Exists('..\..\tools\chathistory\chathistory.exe')">
+    <Exec Command="&quot;..\..\tools\chathistory\chathistory.exe&quot; schema" IgnoreExitCode="true" ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="HistorySchemaOutput" />
+    </Exec>
+    <PropertyGroup><HistorySchemaText>@(HistorySchemaOutput)</HistorySchemaText></PropertyGroup>
+    <Warning Condition="$(HistorySchemaText.Contains('&quot;code&quot;:&quot;usage&quot;'))" Text="The bundled chathistory CLI predates schema-10 support and will show 'Chat history format not supported'. Run scripts\agent\Publish-ChatHistoryCli.ps1." />
+  </Target>
+
 </Project>
