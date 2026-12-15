@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Checks the real built compact usage row layout and progress offscreen with invented numeric fixtures.
+  Checks the real built compact usage row placement, layout and progress offscreen with invented numeric fixtures.
 .PARAMETER AssemblyPath
   Path to the built CopilotUsageMeter.Panel.Vsix.dll.
 .PARAMETER VsRoot
@@ -67,6 +67,67 @@ try {
     $send = [Action[object]]{ param($message) throw 'An offscreen layout check must not send commands.' }
     $fault = [Action[Exception]]{ param($exception) throw $exception }
     $checks = 0
+    $integration = $assembly.GetType('CopilotUsageMeter.Panel.Vsix.ChatUsageIntegration', $true)
+    $anchorMethod = $integration.GetMethod('WorkingSetAnchor', [Reflection.BindingFlags]'Static,NonPublic')
+    if ($null -eq $anchorMethod) { throw 'The working-set placement resolver is missing.' }
+    foreach ($layout in 'Legacy', 'Changes', 'Artifacts', 'UnrelatedArtifacts') {
+        $root = New-Object Windows.Controls.StackPanel
+        $workingSet = New-Object Windows.Controls.Border
+        $workingSet.Height = 40
+        $workingSet.Name = 'WorkingSet'
+        $expected = $workingSet
+        $container = $workingSet
+        $header = $null
+        if ($layout -eq 'Changes' -or $layout -eq 'Artifacts') {
+            $content = New-Object Windows.Controls.StackPanel
+            $header = New-Object Windows.Controls.Border
+            $header.Height = 20
+            $null = $content.Children.Add($header)
+            $null = $content.Children.Add($workingSet)
+            $changes = New-Object Windows.Controls.Border
+            $changes.Name = 'ChangesPanel'
+            $changes.Child = $content
+            $expected = $changes
+            $container = $changes
+        }
+        if ($layout -eq 'Artifacts' -or $layout -eq 'UnrelatedArtifacts') {
+            $artifacts = New-Object Windows.Controls.StackPanel
+            $artifacts.Name = 'SessionArtifacts'
+            $null = $artifacts.Children.Add($container)
+            $container = $artifacts
+            if ($layout -eq 'Artifacts') { $expected = $artifacts }
+        }
+        $null = $root.Children.Add($container)
+        $prompt = New-Object Windows.Controls.Border
+        $prompt.Height = 30
+        $null = $root.Children.Add($prompt)
+        $anchorArguments = New-Object object[] 1
+        $anchorArguments.SetValue($workingSet.PSObject.BaseObject, 0)
+        $anchor = $anchorMethod.Invoke($null, $anchorArguments)
+        if (-not [object]::ReferenceEquals($expected, $anchor)) { throw "Incorrect placement anchor for $layout." }
+        $checks++
+        $row = New-Object Windows.Controls.Border
+        $row.Height = 24
+        $parent = [Windows.Media.VisualTreeHelper]::GetParent($anchor)
+        $parent.Children.Insert($parent.Children.IndexOf($anchor), $row)
+        $root.Measure((New-Object Windows.Size(400, 1000)))
+        $root.Arrange((New-Object Windows.Rect(0, 0, 400, $root.DesiredSize.Height)))
+        $rowBottom = $row.TranslatePoint((New-Object Windows.Point(0, 24)), $root).Y
+        if ($null -ne $header -and $rowBottom -gt $header.TranslatePoint((New-Object Windows.Point(0, 0)), $root).Y) {
+            throw "Usage row is inside/below the Changes heading for $layout."
+        }
+        $checks++
+        if ($layout -eq 'Changes' -or $layout -eq 'Artifacts') {
+            $container.Visibility = [Windows.Visibility]::Collapsed
+            $root.Measure((New-Object Windows.Size(400, 1000)))
+            $root.Arrange((New-Object Windows.Rect(0, 0, 400, $root.DesiredSize.Height)))
+            if ($row.ActualHeight -ne 24 -or $row.DesiredSize.Height -ne 24 -or
+                $row.TranslatePoint((New-Object Windows.Point(0, 24)), $root).Y -gt $prompt.TranslatePoint((New-Object Windows.Point(0, 0)), $root).Y) {
+                throw "Collapsing the artifacts hid or misplaced the usage row for $layout."
+            }
+            $checks++
+        }
+    }
     $sequence = @($Widths) + @($Widths | Sort-Object -Descending)
     foreach ($turnCount in $TurnCounts) {
         $now = [DateTimeOffset]::UtcNow
@@ -200,7 +261,7 @@ try {
         }
         $checks++
     }
-    Write-Output "PASS: $checks real-view checks (growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress and clearing account/manual/chat progress)."
+    Write-Output "PASS: $checks real-view checks (legacy/Changes/artifacts placement, collapsed-artifact visibility, growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress and clearing account/manual/chat progress)."
 }
 finally {
     [CompactLayoutAssemblyResolver]::Detach()

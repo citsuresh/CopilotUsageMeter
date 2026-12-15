@@ -140,6 +140,7 @@ public sealed class LocalHistoryErrorCodeTests
     [InlineData("unavailable", "history_no_turns", false)]
     [InlineData("unavailable", "history_tool_missing", false)]
     [InlineData("unavailable", "history_invalid_configuration", false)]
+    [InlineData("unavailable", "history_schema_mismatch", false)]
     [InlineData("available", null, false)]
     [InlineData("unavailable", "history_timeout", true)]
     [InlineData("unavailable", "history_process_failed", true)]

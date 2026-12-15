@@ -275,7 +275,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             if (++count > 12000) return;
             if (root is FrameworkElement element)
             {
-                if (element.GetType().Name == "ChatWorkingSet") workingSet = element;
+                if (element.GetType().Name == "ChatWorkingSet") workingSet = WorkingSetAnchor(element);
                 if (element is Grid grid && grid.Name == "mainContentGrid"
                     && grid.Children.OfType<FrameworkElement>().Any(child => child.GetType().Name == "HarnessChatHeader")) paneGrid = grid;
                 if (element.Name == "CopilotUsageMeterPanel") return;
@@ -285,6 +285,21 @@ namespace CopilotUsageMeter.Panel.Vsix
                 FindAnchors(VisualTreeHelper.GetChild(root, index), ref workingSet, ref paneGrid, ref count);
                 if (workingSet != null) return;
             }
+        }
+
+        private static FrameworkElement WorkingSetAnchor(FrameworkElement workingSet)
+        {
+            var result = workingSet;
+            var current = VisualTreeHelper.GetParent(workingSet);
+            for (var depth = 0; current != null && depth < 32; depth++, current = VisualTreeHelper.GetParent(current))
+            {
+                if (!(current is FrameworkElement element)) continue;
+                if (element is Border && element.Name == "ChangesPanel") result = element;
+                // Newer Copilot versions group Changes and background tasks in a collapsible container.
+                if (result != workingSet && element is StackPanel && element.Name == "SessionArtifacts") return element;
+                if (element.GetType().Name == "HarnessChatSessionView") break;
+            }
+            return result;
         }
 
         private static string? ReadActiveId(FrameworkElement? element)

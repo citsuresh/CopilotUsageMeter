@@ -26,7 +26,7 @@ namespace CopilotUsageMeter.Panel.Core
         private static readonly HashSet<string> ErrorCodes = new HashSet<string>
         {
             "secure-storage-failed", "profile-mismatch", "invalid-login", "invalid-response",
-            "history_tool_missing", "history_invalid_configuration", "history_invalid_data", "history_output_limit"
+            "history_tool_missing", "history_invalid_configuration", "history_schema_mismatch", "history_invalid_data", "history_output_limit"
         };
 
         public DisplayProblem(string scope, string title, string detail, string? code)
@@ -359,6 +359,10 @@ namespace CopilotUsageMeter.Panel.Core
                 case "history_invalid_configuration":
                     title = "Chat history tool misconfigured";
                     detail = "The chat history tool is not set up correctly, so local usage cannot be read.";
+                    break;
+                case "history_schema_mismatch":
+                    title = "Chat history format not supported";
+                    detail = "Update the chat history tool to support the current Visual Studio history format. Local usage is unavailable until it is updated.";
                     break;
                 case "history_invalid_data":
                 case "history_output_limit":

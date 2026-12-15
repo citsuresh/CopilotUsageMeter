@@ -147,11 +147,6 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
                 Diagnostics.Warning("history.reader", code);
                 return new Invocation { ErrorCode = code };
             }
-            if (process.ExitCode != 0)
-            {
-                Diagnostics.Warning("history.reader", "history_command_failed");
-                return new Invocation { ErrorCode = "history_command_failed" };
-            }
             if (process.StandardOutput == null || process.StandardOutput.Length > ChatHistoryProcessRunner.MaximumOutputCharacters)
                 return new Invocation { ErrorCode = "history_output_limit" };
             try
@@ -167,14 +162,22 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
                     CheckAdditionalContent = true,
                     Converters = { new StrictScalarConverter() }
                 });
+                if (process.ExitCode != 0)
+                {
+                    var code = process.ExitCode == 3 && envelope?.Ok == false && envelope.Error?.Code == "schema_mismatch"
+                        ? "history_schema_mismatch" : "history_command_failed";
+                    Diagnostics.Warning("history.reader", code);
+                    return new Invocation { ErrorCode = code };
+                }
                 if (envelope == null || envelope.Ok != true || envelope.Command != args[0] || !envelope.Recorded.HasValue)
                     return new Invocation { ErrorCode = "history_invalid_data" };
                 return new Invocation { Envelope = envelope };
             }
             catch (Exception error) when (error is JsonException || error is FormatException || error is OverflowException)
             {
-                Diagnostics.Warning("history.reader", "history_invalid_data", error);
-                return new Invocation { ErrorCode = "history_invalid_data" };
+                var code = process.ExitCode == 0 ? "history_invalid_data" : "history_command_failed";
+                Diagnostics.Warning("history.reader", code, error);
+                return new Invocation { ErrorCode = code };
             }
         }
 
@@ -467,6 +470,7 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
         private sealed class Envelope
         {
             [JsonProperty("ok")] public bool? Ok { get; set; }
+            [JsonProperty("error")] public ErrorFields? Error { get; set; }
             [JsonProperty("command")] public string? Command { get; set; }
             [JsonProperty("recorded")] public bool? Recorded { get; set; }
             [JsonProperty("truncated")] public bool? Truncated { get; set; }
@@ -476,6 +480,12 @@ namespace CopilotUsageMeter.Readers.ChatHistoryCli
             [JsonProperty("limit")] public int? Limit { get; set; }
             [JsonProperty("count")] public int? Count { get; set; }
             [JsonProperty("group_by")] public string[]? GroupBy { get; set; }
+        }
+
+        [JsonObject(MemberSerialization.OptIn)]
+        private sealed class ErrorFields
+        {
+            [JsonProperty("code")] public string? Code { get; set; }
         }
 
         [JsonObject(MemberSerialization.OptIn)]

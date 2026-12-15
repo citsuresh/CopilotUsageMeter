@@ -226,6 +226,42 @@ public sealed class ChatHistoryReaderTests
     }
 
     [Fact]
+    public async Task UnsupportedStoreSchemaIsExplicitWithoutRetainingErrorDetails()
+    {
+        var runner = new Runner("{\"ok\":false,\"error\":{\"code\":\"schema_mismatch\",\"message\":\"7654321\"}}") { ExitCode = 3 };
+        var result = await Reader(runner).ReadAsync(new LocalHistoryRequest(Now), default);
+        Assert.Equal("history_schema_mismatch", result.ErrorCode);
+        Assert.Equal("unavailable", result.Status);
+        Assert.Null(result.Overall);
+        Assert.Null(result.AsOfUtc);
+        Assert.DoesNotContain("7654321", JsonConvert.SerializeObject(result));
+    }
+
+    [Fact]
+    public async Task UnsupportedSchemaAlsoClearsCurrentChatFigures()
+    {
+        var runner = new Runner("{\"ok\":false,\"error\":{\"code\":\"schema_mismatch\"}}") { ExitForTurns = 3 };
+        var result = await Reader(runner).ReadCurrentChatAsync("id-001", default);
+        Assert.Equal("history_schema_mismatch", result.ErrorCode);
+        Assert.Equal("unavailable", result.CurrentChat.Status);
+        Assert.Empty(result.CurrentChat.Turns);
+        Assert.Null(result.Total);
+    }
+
+    [Theory]
+    [InlineData(1, "{\"ok\":false,\"error\":{\"code\":\"schema_mismatch\"}}", "history_command_failed")]
+    [InlineData(3, "{\"ok\":true,\"error\":{\"code\":\"schema_mismatch\"}}", "history_command_failed")]
+    [InlineData(3, "{\"ok\":false,\"error\":{\"code\":\"123456\"}}", "history_command_failed")]
+    [InlineData(3, "{", "history_command_failed")]
+    [InlineData(0, "{\"ok\":false,\"error\":{\"code\":\"schema_mismatch\"}}", "history_invalid_data")]
+    public async Task FailedCommandsRequireTheExactSchemaErrorContract(int exitCode, string output, string expected)
+    {
+        var result = await Reader(new Runner(output) { ExitCode = exitCode }).ReadAsync(new LocalHistoryRequest(Now), default);
+        Assert.Equal(expected, result.ErrorCode);
+        Assert.Null(result.Overall);
+    }
+
+    [Fact]
     public async Task SeparateSessionReadsDoNotRepeatMonthlyReadOrLeakPreviousSession()
     {
         var runner = new Runner(Turns("[" + Turn(101) + "]"), "{\"ok\":true,\"command\":\"usage-turns\",\"recorded\":false}");
@@ -347,6 +383,7 @@ public sealed class ChatHistoryReaderTests
     {
         private readonly Queue<string> output = new(output);
         public List<string[]> Calls { get; } = [];
+        public int ExitCode { get; set; }
         public int ExitForTurns { get; set; }
         public Exception? Exception { get; set; }
         public string? Error { get; set; }
@@ -357,7 +394,7 @@ public sealed class ChatHistoryReaderTests
             if (Exception != null) throw Exception;
             return Task.FromResult(new ChatHistoryProcessResult
             {
-                ExitCode = arguments[0] == "usage-turns" ? ExitForTurns : 0,
+                ExitCode = arguments[0] == "usage-turns" ? ExitForTurns : ExitCode,
                 ErrorCode = Error,
                 StandardOutput = output.Count == 0 ? "" : output.Dequeue()
             });

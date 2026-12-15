@@ -262,6 +262,18 @@ public sealed class UsageDisplayTests
     }
 
     [Fact]
+    public void UnsupportedHistoryFormatExplainsTheRequiredToolUpdate()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.ErrorCode = "history_schema_mismatch";
+        var display = Create(snapshot);
+        Assert.Equal("Chat history format not supported", display.LocalProblem!.Title);
+        Assert.Equal(ProblemSeverity.Error, display.LocalProblem.Severity);
+        Assert.Contains("Update the chat history tool", display.LocalProblem.Detail);
+        Assert.DoesNotContain("retries", display.LocalProblem.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void TrayTooltipNamesTheAccountProblem()
     {
         var snapshot = Snapshot();
