@@ -16,7 +16,7 @@
 .PARAMETER ProjectPath       VSIX project (default src\CopilotUsageMeter.Panel.Vsix\CopilotUsageMeter.Panel.Vsix.csproj).
 .PARAMETER ExtensionId       Identity Id used for the uninstall.
 .PARAMETER UpdateTimeoutSeconds  Wait limit for /updateconfiguration.
-.PARAMETER BuildProperty     Extra MSBuild properties for the build, for example EnableLiveSessionCostPrototype=true. Ignored with -SkipBuild.
+.PARAMETER BuildProperty     Extra MSBuild properties for the build. Ignored with -SkipBuild.
 .PARAMETER CloseExp          Gracefully close (CloseMainWindow, no force-stop) running devenv processes started with /RootSuffix Exp before installing. Never touches other instances; use only with the user's approval.
 .PARAMETER VerifyHashes      After installing, run Test-VsixAssemblyHashes.ps1 against the package and the build output.
 .NOTES

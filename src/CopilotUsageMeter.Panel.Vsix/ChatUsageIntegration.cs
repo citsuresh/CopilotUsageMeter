@@ -52,13 +52,10 @@ namespace CopilotUsageMeter.Panel.Vsix
         private static readonly System.Diagnostics.Stopwatch FaultClock = System.Diagnostics.Stopwatch.StartNew();
         private static bool identityFaultLogged;
         private const string FaultNoteText = "The usage display hit an unexpected error and is retrying. Details are in the Visual Studio activity log.";
-#if VS_SESSION_COST_PROTOTYPE
-        private readonly bool sessionCostPrototype = IsExperimentalInstance();
         private object? sessionCostSource;
         private double? visualStudioSessionCost;
         private double[]? visualStudioResponseCosts;
         private string? sessionCostDiagnostic;
-#endif
 
         public ChatUsageIntegration(IServiceProvider services, IVsStatusbar statusBar, JoinableTaskFactory tasks)
         {
@@ -201,9 +198,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                     awaitedRefreshCount = client.Snapshot?.RefreshCount ?? 0;
                     awaitUntil = DateTime.UtcNow.AddSeconds(12);
                 }
-                #if VS_SESSION_COST_PROTOTYPE
                 if (!string.Equals(nextId, activeId, StringComparison.Ordinal)) ClearSessionCost();
-#endif
                 activeId = nextId;
                 repositoryKey = nextRepository;
                 SendCommand(new ProtocolMessage { Type = "SetActiveSession", ActiveSessionId = activeId, RepositoryKey = repositoryKey });
@@ -338,19 +333,6 @@ namespace CopilotUsageMeter.Panel.Vsix
             return null;
         }
 
-#if VS_SESSION_COST_PROTOTYPE
-        private static bool IsExperimentalInstance()
-        {
-            var arguments = Environment.GetCommandLineArgs();
-            for (var index = 0; index < arguments.Length; index++)
-            {
-                if (string.Equals(arguments[index], "/RootSuffix:Exp", StringComparison.OrdinalIgnoreCase)) return true;
-                if (string.Equals(arguments[index], "/RootSuffix", StringComparison.OrdinalIgnoreCase)
-                    && index + 1 < arguments.Length && string.Equals(arguments[index + 1], "Exp", StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
-        }
-
         private void ClearSessionCost()
         {
             if (sessionCostSource is INotifyPropertyChanged observed) observed.PropertyChanged -= SessionCostChanged;
@@ -420,18 +402,12 @@ namespace CopilotUsageMeter.Panel.Vsix
             sessionCostDiagnostic = code;
             Diagnostics.Warning("vsix.session_cost", code);
         }
-#endif
 
         private void Render()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-#if VS_SESSION_COST_PROTOTYPE
-            if (sessionCostPrototype)
-            {
-                var activeChatKnown = UpdateSessionCost();
-                view.SetSessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts);
-            }
-#endif
+            var activeChatKnown = UpdateSessionCost();
+            view.SetSessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts);
             var connected = client.Status == "Connected" || client.Status == "Paused";
             var notes = new List<string>();
             if (placement.StartsWith("Degraded", StringComparison.Ordinal)) notes.Add("The usage row is shown in a fallback position because the Copilot Chat layout was not recognised.");
@@ -515,9 +491,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             fallbackRow = null;
             parent = null;
             anchor = null;
-#if VS_SESSION_COST_PROTOTYPE
             ClearSessionCost();
-#endif
         }
 
         public void Dispose()

@@ -337,3 +337,7 @@ Solution, project graph, architecture guards, WPF entry scaffold and real VSIX p
 ## 2026-12-18 - Session cost wording, and diagnostics removed
 
 The live row uses Copilot's own term `Session cost N`; the recorded-history fallback keeps `This chat N`. The temporary identity/session-folder tracing (`CHAT_IDENTITY_DIAGNOSTICS`) and its script were removed after the live total was confirmed working. The live session-cost feature stays opt-in: it compiles only with `-p:EnableLiveSessionCostPrototype=true` and runs only in `/RootSuffix Exp`, so promoting it to the main instance needs a separate decision.
+
+## 2026-12-18 - Session cost promoted to the main instance
+
+The user approved promoting live session cost beyond Exp. The EnableLiveSessionCostPrototype compile flag and the Exp-only runtime gate were removed, so the feature is always on. This supersedes the opt-in/Exp-only statement in the previous entry. Version 0.1.31 was installed into the main instance with scripts\agent\Install-MainVsix.ps1 (six DLLs matched the package) and the user confirmed Session cost shows in the main instance. 823 architecture tests and 164 offscreen layout checks passed. The tray was not changed.
