@@ -127,9 +127,9 @@ public partial class MainWindow : Window
         // Rebuilding every second would drop focus and tooltips, so redraw only when something visible changed.
         var next = string.Join("|", new object?[]
         {
-            display.Level, display.IsStale, display.Severity, display.ProblemTooltip, display.UsedFraction, display.PaceFraction, display.GitHubTitle, display.GitHubSummary, display.PaceText,
-            display.ScheduleText, display.StateNote, display.LocalAvailable, display.LocalTotalText, display.LocalNote, display.ChatText,
-            display.BarsSummary, string.Join(",", display.Segments.Select(s => s.Label + s.Text)),
+            display.Level, display.IsStale, display.Severity, display.ProblemTooltip, display.UsedFraction, display.PaceFraction, display.GitHubTitle, display.GitHubSummary, display.GitHubCostText, display.PaceText,
+            display.ScheduleText, display.StateNote, display.LocalAvailable, display.LocalTotalText, display.LocalEstimatedCostText, display.LocalNote, display.ChatText, display.CurrentChatCostText,
+            display.BarsSummary, string.Join(",", display.Segments.Select(s => s.Label + s.Text + s.EstimatedCostText)),
             string.Join(",", display.Bars.Select(b => b.Tooltip + b.Fraction)),
             string.Join(",", display.AccountRows.Concat(display.LocalRows).Concat(display.DiagnosticRows).Select(r => r.Label + r.Value))
         });
@@ -160,6 +160,11 @@ public partial class MainWindow : Window
         GitHubHost.Children.Add(Meter());
         if (display.AccountProblem != null) GitHubHost.Children.Add(ProblemBlock(display.AccountProblem, 15));
         else GitHubHost.Children.Add(Text(display.GitHubSummary, bold: true, size: 15));
+        if (display.GitHubCostText != "unavailable")
+        {
+            GitHubHost.Children.Add(Text("Calculated cost: " + display.GitHubCostText, bold: true));
+            GitHubHost.Children.Add(Text(display.GitHubCostNote, muted: true));
+        }
         if (display.PaceText.Length > 0) GitHubHost.Children.Add(Text(display.PaceText, muted: true));
         if (display.ScheduleText.Length > 0) GitHubHost.Children.Add(Text(display.ScheduleText, muted: true));
         if (display.StateNote.Length > 0)
@@ -179,7 +184,7 @@ public partial class MainWindow : Window
             else LocalHost.Children.Add(Text(display.LocalNote, muted: true));
             return;
         }
-        var summary = display.LocalTotalText + ": " + string.Join(", ", display.Segments.Select(s => s.Label + " " + s.Text));
+        var summary = display.LocalTotalText + ": " + string.Join(", ", display.Segments.Select(s => s.Label + " " + s.Text + " (" + s.EstimatedCostText + ")")) + "; " + display.LocalEstimatedCostText;
         var pill = new Grid { Height = 12, Background = Track, Margin = new Thickness(0, 6, 0, 6) };
         AutomationProperties.SetName(pill, "Local use " + summary);
         pill.ToolTip = summary;
@@ -187,19 +192,20 @@ public partial class MainWindow : Window
         foreach (var segment in display.Segments)
         {
             pill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength((double)segment.Credits, GridUnitType.Star) });
-            var border = new Border { Background = SegmentBrush(segment.Kind), ToolTip = segment.Label + ": " + segment.Text + " credits (local, this machine)" };
+            var border = new Border { Background = SegmentBrush(segment.Kind), ToolTip = segment.Label + ": " + segment.Text + " credits (local, this machine) · " + segment.EstimatedCostText };
             Grid.SetColumn(border, column++);
             Highlight(border);
             pill.Children.Add(border);
         }
         LocalHost.Children.Add(pill);
         LocalHost.Children.Add(Text(display.LocalTotalText, bold: true, size: 15));
+        LocalHost.Children.Add(Text(display.LocalEstimatedCostText, bold: true));
         var chips = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
         foreach (var segment in display.Segments)
         {
             var chip = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 0) };
             chip.Children.Add(new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = SegmentBrush(segment.Kind), Margin = new Thickness(0, 0, 5, 0) });
-            chip.Children.Add(Text(segment.Label + " " + segment.Text));
+            chip.Children.Add(Text(segment.Label + " " + segment.Text + " · " + segment.EstimatedCostText));
             chips.Children.Add(chip);
         }
         if (!display.HasChat) chips.Children.Add(Text("No active chat", muted: true));
@@ -281,7 +287,7 @@ public partial class MainWindow : Window
             return grid;
         }
         var color = display.Level == GitHubLevel.Over ? Red : display.Level == GitHubLevel.Warning ? Orange : Blue;
-        var used = new Border { Background = color, Opacity = UsageTheme.Opacity(display.IsStale ? 0.55 : 1), ToolTip = "Used this month: " + display.GitHubSummary };
+        var used = new Border { Background = color, Opacity = UsageTheme.Opacity(display.IsStale ? 0.55 : 1), ToolTip = "Used this month: " + display.GitHubSummary + (display.GitHubCostText != "unavailable" ? "\n" + display.GitHubCostNote + " " + display.GitHubCostText : "") };
         Highlight(used);
         grid.Children.Add(Split(display.UsedFraction.Value, used, HorizontalAlignment.Stretch));
         if (display.PaceFraction.HasValue)

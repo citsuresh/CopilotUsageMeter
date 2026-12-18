@@ -306,3 +306,34 @@ Solution, project graph, architecture guards, WPF entry scaffold and real VSIX p
 - Decision: `tools\chathistory` stays git-ignored build output, but staleness is now detected. `scripts\agent\Test-ChatHistoryCli.ps1` runs only the metadata-only `schema` command (an older CLI rejects it with error code `usage`). `Publish-ChatHistoryCli.ps1` runs it after publishing, the Tray build warns on a stale exe, and `Package-Tray.ps1` stops.
 - Decision: `Publish-ChatHistoryCli.ps1` runs `dotnet` from the toolkit folder so the repository `global.json` SDK pin (10.0.403) does not block a step whose project targets .NET 8. Reported on a new machine where that SDK was missing and the stale exe produced "Chat history format not supported".
 - Not decided: auto-publishing the CLI from the build, and a user-profile toolkit fallback, remain out of scope.
+
+## 2026-12-18 - User-authorized per-credit cost display
+
+- Decision: calculate dollar values at the fixed $0.01 per credit. Show GitHub-reported consumed-credit value as a calculated amount, explicitly not an invoice amount. Label local total, repository/chat, segment and per-turn values with `estd.`; preserve unavailable states and never add or substitute local figures for GitHub usage. Expose relevant values in the compact row's hover details, popup and tray Full details; keep the whole-chat estimate visible in the popup when monthly local data is unavailable.
+- Why: the user requested the fixed-rate cost information and specified exact GitHub dollar values versus estimated local values.
+- Given up: the earlier D1 “No dollars” display restriction is superseded only for this calculated presentation; this does not change source accounting or claim that GitHub's usage report is an invoice or that local credits are billing units.
+- Verification: isolated Release solution build succeeded (0 errors, 6 existing VSTHRD warnings in `UsageDemoToolWindow.cs`); 82 focused `UsageDisplayTests` and 164 offscreen real-view checks passed. No deployment or live appearance verification.
+- Limit: the separate missing-current-chat/local-usage cause remains unconfirmed; the Exp debugger attempt ended with a COM-busy error and was not retried through another control path.
+
+## 2026-12-18 - Exp-only live session-cost prototype and explicit fallback
+
+- Decision: with user approval, prototype an in-memory selected-session `Composer.ContextUsage.SessionCost` read, gated by an explicit build property and runtime Exp check. Observe numeric property changes and reconcile the source on the existing tick; discard values/subscriptions on identity changes, detach and disposal, and suspend automatic reads while paused.
+- Decision: keep this experimental source separate from GitHub account usage and recorded local aggregates. Prefer its validated finite non-negative number; when unavailable, use only the matching recorded whole-chat total with a visible fallback label, never a recent-turn sum masquerading as a whole-session total. If neither works, show unavailable. Do not persist/send live costs, scrape popup text or repair the database as a fallback.
+- Why: the user observes a changing session-cost popup while this chat's history lookup returns not_found. DLL metadata identifies the property path, but does not establish its upstream source, units or live agreement. This experiment is independent of schema 10 and does not solve the missing index entry.
+- Verification/limits: normal and isolated prototype VSIX builds passed; 125 focused identity/presentation/architecture tests passed and packaged assembly hashes matched. Only six existing demo-window threading warnings remain. No installation or runtime comparison: the Exp restart approval prompt was cancelled. Internal names may change with Copilot updates; no supported integration or shipping claim.
+
+## 2026-12-18 - Use numeric response-footer costs for the existing chat chart
+
+- Decision: when the explicitly gated Exp prototype is enabled, read only finite, non-negative numeric `responseCost` values from completed `ChatResponseFooterContentViewModel` entries, after confirming the owning `HarnessSessionViewModel` matches the selected chat. Ignore pending/non-summary footers and cap enumeration. Render those costs through the existing `This chat` presentation and response bars; use `SessionCost` for the whole-chat total, never the sum of recent responses. Keep recorded bars and recorded whole-chat total as independent fallbacks. Do not parse footer text, send values through the protocol, persist them or mix them into account/monthly totals.
+- Why: the user requested the old look and feel while the selected chat's toolkit history lookup is unavailable; numeric UI model fields offer per-response values without accessing chat content.
+- Verification/limits: normal and prototype VSIX builds passed; 822 architecture tests passed. Version 0.1.26 was installed into Exp only after approval; package and all six installed assemblies match the prototype build, and the new Exp process is responsive. Live display, update and fallback behavior remain to be checked by the user. Internal Visual Studio model names are unsupported and may change; this is not a shipping support claim.
+
+## 2026-12-18 - A live SessionCost of 0, or below recorded history, is not the chat total
+
+- Finding (IL of Copilot.Vsix `CopilotSdkSession`): `SessionCost` is `Scan(0, +)` over the `TotalNanoAiu` of usage events received by the current Visual Studio process. A chat reopened in another instance (e.g. Exp) reads 0, and later only its new responses, until its history is counted; its restored footers also carry no cost summary.
+- Decision: treat a live total of 0 with no costed live responses as not loaded (recorded fallback, otherwise unavailable; never "This chat 0"). Treat a live total below the matching recorded whole-chat total as partial: show the recorded total and recorded bars with an explicit note. Both remain separate from account and monthly totals.
+- Limits: a reopened chat with no recorded history (e.g. a missing session-index row) shows unavailable, not the original instance's popup value; a partial live total cannot be detected when no recorded total exists. 823 architecture tests passed; prototype VSIX 0.1.27 built; Exp runtime check pending.
+
+## 2026-12-18 - Session cost wording, and diagnostics removed
+
+The live row uses Copilot's own term `Session cost N`; the recorded-history fallback keeps `This chat N`. The temporary identity/session-folder tracing (`CHAT_IDENTITY_DIAGNOSTICS`) and its script were removed after the live total was confirmed working. The live session-cost feature stays opt-in: it compiles only with `-p:EnableLiveSessionCostPrototype=true` and runs only in `/RootSuffix Exp`, so promoting it to the main instance needs a separate decision.

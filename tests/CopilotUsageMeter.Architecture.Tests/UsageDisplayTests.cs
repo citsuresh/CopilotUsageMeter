@@ -78,6 +78,165 @@ public sealed class UsageDisplayTests
     }
 
     [Fact]
+    public void LiveSessionCostWinsWithoutChangingRecordedOrAccountAccounting()
+    {
+        var display = Create(Snapshot());
+        display.ApplySessionCost(62.5d, activeChatKnown: true);
+        Assert.Equal("Session cost (Visual Studio): 62.5 credits", display.SessionCostText);
+        Assert.Equal("Session cost 62.5", display.SessionCostCompactText);
+        Assert.True(display.HasSessionCost);
+        Assert.Contains("not added to either", display.SessionCostNote);
+        Assert.Equal("Session cost 62.5", display.ChatText);
+        Assert.Equal("$0.625 estd.", display.CurrentChatCostText);
+        Assert.Contains("Session cost 62.5", display.AccessibleSummary);
+        Assert.Equal("2,688 total", display.LocalTotalText);
+        Assert.Equal("$63.39", display.GitHubCostText);
+        Assert.Equal(58m, display.Segments.Single(segment => segment.Kind == LocalSegmentKind.Chat).Credits);
+        Assert.Equal(3, display.Bars.Length);
+        display.ApplySessionCost(63d, activeChatKnown: true);
+        Assert.Equal("Session cost 63", display.SessionCostCompactText);
+    }
+
+    [Fact]
+    public void LiveTotalBelowRecordedHistoryIsPartialAndUsesTheRecordedChat()
+    {
+        var display = Create(Snapshot());
+        display.ApplySessionCost(5d, activeChatKnown: true, new[] { 5d });
+        Assert.Equal("Session cost (recorded history fallback): 58 credits", display.SessionCostText);
+        Assert.Contains("only responses received in this instance", display.SessionCostNote);
+        Assert.Equal("This chat 58", display.ChatText);
+        Assert.Equal(3, display.Bars.Length);
+        Assert.DoesNotContain(display.Bars, bar => bar.Tooltip.StartsWith("Response "));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void MissingOrInvalidLiveCostFallsBackExplicitlyToRecordedWholeChat(double? live)
+    {
+        var display = Create(Snapshot());
+        display.ApplySessionCost(live, activeChatKnown: true);
+        Assert.Equal("Session cost (recorded history fallback): 58 credits", display.SessionCostText);
+        Assert.True(display.HasSessionCost);
+        Assert.Contains("may lag", display.SessionCostNote);
+    }
+
+    [Fact]
+    public void SessionCostUnavailableDoesNotUseAnotherChatOrMonthlyTotals()
+    {
+        var snapshot = Snapshot();
+        var display = Create(snapshot);
+        display.ApplySessionCost(42.5d, activeChatKnown: false);
+        Assert.Equal("Session cost: unavailable", display.SessionCostText);
+        Assert.False(display.HasSessionCost);
+        snapshot.Local.CurrentChat.Status = "history_command_failed";
+        display = Create(snapshot);
+        display.ApplySessionCost(null, activeChatKnown: true);
+        Assert.False(display.HasSessionCost);
+        Assert.Equal("Chat unavailable", display.SessionCostCompactText);
+        display.ApplySessionCost(0d, activeChatKnown: true);
+        Assert.Equal("Chat unavailable", display.SessionCostCompactText);
+        Assert.False(display.HasSessionCost);
+        Assert.DoesNotContain("This chat 0", display.AccessibleSummary);
+        display.ApplySessionCost(0d, activeChatKnown: true, new[] { 0d });
+        Assert.Equal("Session cost 0", display.SessionCostCompactText);
+        Assert.Equal("Session cost 0", display.ChatText);
+    }
+
+    [Fact]
+    public void LiveResponsesDrawTheUsualBarsWhenRecordedHistoryIsMissing()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.CurrentChat.Status = "not_found";
+        var display = Create(snapshot);
+        Assert.False(display.HasChat);
+        display.ApplySessionCost(11.7d, activeChatKnown: true, new[] { 5.9d, double.NaN, 5.8d });
+        Assert.True(display.HasChat);
+        Assert.Equal("Session cost 11.7", display.ChatText);
+        Assert.Equal("LAST 2 RESPONSES", display.BarsCaption);
+        Assert.Equal(new[] { 1d, 5.8 / 5.9 }, display.Bars.Select(bar => bar.Fraction), new ToleranceComparer());
+        Assert.True(display.Bars[1].IsNewest);
+        Assert.StartsWith("Response 2: 5.8 credits", display.Bars[1].Tooltip);
+        Assert.Equal("last 5.8", display.LastText);
+        Assert.Equal("2,688 total", display.LocalTotalText);
+        Assert.DoesNotContain(display.Segments, segment => segment.Kind == LocalSegmentKind.Chat);
+    }
+
+    [Fact]
+    public void LiveResponsesNeverBecomeTheWholeChatTotalAndAreCappedToTheNewest()
+    {
+        var display = Create(Snapshot());
+        display.ApplySessionCost(null, activeChatKnown: true, Enumerable.Range(1, 25).Select(i => (double)i).ToArray());
+        Assert.Equal("This chat 58", display.ChatText);
+        Assert.Equal(UsageDisplay.MaximumBars, display.Bars.Length);
+        Assert.Equal(5, display.Bars[0].TurnIndex);
+        Assert.StartsWith("Response 25: 25 credits", display.Bars[^1].Tooltip);
+        var unknown = Create(Snapshot());
+        unknown.ApplySessionCost(9d, activeChatKnown: false, new[] { 9d });
+        Assert.Equal("This chat 58", unknown.ChatText);
+        Assert.Equal("LAST 3 TURNS", unknown.BarsCaption);
+    }
+
+    private sealed class ToleranceComparer : IEqualityComparer<double>
+    {
+        public bool Equals(double x, double y) => Math.Abs(x - y) < 1e-9;
+        public int GetHashCode(double obj) => 0;
+    }
+
+    [Fact]
+    public void SessionCostFallbackRejectsOfflineSnapshotsAndRecentTurnOnlyTotals()
+    {
+        var snapshot = Snapshot();
+        var offline = Create(snapshot, connected: false);
+        offline.ApplySessionCost(null, activeChatKnown: true);
+        Assert.False(offline.HasSessionCost);
+        offline.ApplySessionCost(42.5d, activeChatKnown: true);
+        Assert.True(offline.HasSessionCost);
+        snapshot.Local.CurrentChat.TotalCredits = null;
+        var recentOnly = Create(snapshot);
+        recentOnly.ApplySessionCost(null, activeChatKnown: true);
+        Assert.False(recentOnly.HasSessionCost);
+        Assert.True(recentOnly.HasChat);
+    }
+
+    [Fact]
+    public void CalculatesReportedCostAndLabelsLocalValuesAsEstimates()
+    {
+        var display = Create(Snapshot());
+
+        Assert.Equal("$63.39", display.GitHubCostText);
+        Assert.Equal("$0.01", UsageDisplay.DollarValuePerCreditText);
+        Assert.Contains("not an invoice amount", display.GitHubCostNote);
+        Assert.Equal("$26.88 estd.", display.LocalEstimatedCostText);
+        Assert.Equal("$0.58 estd.", display.CurrentChatCostText);
+        Assert.Equal(new[] { "$0.58 estd.", "$13.20 estd.", "$13.10 estd." }, display.Segments.Select(segment => segment.EstimatedCostText));
+        Assert.Contains("$0.01 estd.", display.Bars[0].Tooltip);
+        Assert.Equal("$63.39 at $0.01/credit (not an invoice amount)", display.AccountRows.Single(row => row.Label == "Calculated cost").Value);
+        Assert.Equal("$26.88 estd.", display.LocalRows.Single(row => row.Label == "All local cost").Value);
+        Assert.Equal("$13.78 estd.", display.LocalRows.Single(row => row.Label == "This repository cost").Value);
+        Assert.Equal("$0.58 estd.", display.LocalRows.Single(row => row.Label == "This chat cost").Value);
+        Assert.Contains("Local cost estimates use $0.01 per credit.", display.LocalNote);
+    }
+
+    [Fact]
+    public void CostPrecisionIsPreservedAndUnavailableSourcesDoNotGetInventedValues()
+    {
+        var snapshot = Snapshot();
+        snapshot.Account.Status = "unavailable";
+        snapshot.Local.Status = "unavailable";
+        var unavailable = Create(snapshot);
+        Assert.Equal("unavailable", unavailable.GitHubCostText);
+        Assert.Equal("unavailable", unavailable.LocalEstimatedCostText);
+        Assert.Equal("$0.58 estd.", unavailable.CurrentChatCostText);
+
+        snapshot.Account.Status = "available";
+        snapshot.Account.Consumed = 999.5m;
+        Assert.Equal("$9.995", Create(snapshot).GitHubCostText);
+    }
+
+    [Fact]
     public void FormatsFiguresWithSeparatorsAndPlainWording()
     {
         var display = Create(Snapshot());

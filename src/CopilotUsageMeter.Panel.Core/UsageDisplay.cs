@@ -51,6 +51,7 @@ namespace CopilotUsageMeter.Panel.Core
         public string Label { get; set; } = "";
         public decimal Credits { get; set; }
         public string Text { get; set; } = "";
+        public string EstimatedCostText { get; set; } = "unavailable";
     }
 
     public sealed class DisplayBar
@@ -64,6 +65,7 @@ namespace CopilotUsageMeter.Panel.Core
     // Presentation rules shared by the Visual Studio panel and the tray details window. No UI types.
     public sealed class UsageDisplay
     {
+        public const decimal DollarValuePerCredit = 0.01m;
         public const decimal WarningFraction = 0.85m;
         public const int MaximumBars = 20;
         public const int MinimumVisibleBars = 4;
@@ -84,6 +86,9 @@ namespace CopilotUsageMeter.Panel.Core
         // Only the allowance is abbreviated in the compact row; usage, tooltips and popup figures stay exact.
         public string GitHubCompactHeadline => compactFigures != null && AccountProblem == null ? compactFigures : GitHubHeadline;
         public string GitHubSummary { get; private set; } = "GitHub credits unavailable";
+        public string GitHubCostText { get; private set; } = "unavailable";
+        public string GitHubCostNote => "Calculated from GitHub-reported consumed credits at " + DollarValuePerCreditText + "/credit; not an invoice amount.";
+        public static string DollarValuePerCreditText => "$" + DollarValuePerCredit.ToString("0.00", CultureInfo.InvariantCulture);
         public string PercentText { get; private set; } = "";
         public string PaceText { get; private set; } = "";
         public string ScheduleText { get; private set; } = "";
@@ -102,6 +107,7 @@ namespace CopilotUsageMeter.Panel.Core
         public string LocalTitle { get; private set; } = "LOCAL · THIS MACHINE";
         public bool LocalAvailable { get; private set; }
         public string LocalTotalText { get; private set; } = "unavailable";
+        public string LocalEstimatedCostText { get; private set; } = "unavailable";
         public string LocalNote { get; private set; } = "Local figures are not added to the GitHub total.";
         public LocalSegment[] Segments { get; private set; } = Array.Empty<LocalSegment>();
 
@@ -118,6 +124,12 @@ namespace CopilotUsageMeter.Panel.Core
 
         public bool HasChat { get; private set; }
         public string ChatText { get; private set; } = "No active chat";
+        public string CurrentChatCostText { get; private set; } = "unavailable";
+        public string? SessionCostText { get; private set; }
+        public string SessionCostCompactText { get; private set; } = "";
+        public string SessionCostNote { get; private set; } = "";
+        public bool HasSessionCost { get; private set; }
+        private decimal? recordedChatCredits;
         public string BarsCaption { get; private set; } = "";
         public string BarsSummary { get; private set; } = "";
         public string LastText { get; private set; } = "";
@@ -131,6 +143,94 @@ namespace CopilotUsageMeter.Panel.Core
 
         public static bool ShowRefreshProgress(UsageSnapshot? snapshot, bool connected, bool manualRefresh, bool awaitingChat) =>
             connected && (manualRefresh || awaitingChat || snapshot?.IsAccountRefreshing == true);
+
+        // Live Visual Studio values for the selected chat drive the usual chat label and bars; recorded history is the fallback.
+        // Neither is added to the GitHub or local monthly totals.
+        public void ApplySessionCost(double? visualStudioCredits, bool activeChatKnown, IReadOnlyList<double>? liveResponseCosts = null)
+        {
+            HasSessionCost = false;
+            var liveTotal = activeChatKnown ? LiveCredits(visualStudioCredits) : null;
+            var responses = activeChatKnown && liveResponseCosts != null
+                ? liveResponseCosts.Select(cost => LiveCredits(cost)).Where(cost => cost.HasValue).Select(cost => cost!.Value).ToArray()
+                : Array.Empty<decimal>();
+            // Visual Studio sums only the usage events this instance received, starting from 0. A chat reopened here (or in another
+            // instance) therefore reads 0, or just the newer responses, until its history is counted: that is not the chat's total.
+            var partialLive = false;
+            if (liveTotal == 0m && responses.Length == 0) liveTotal = null;
+            else if (liveTotal.HasValue && IsConnected && recordedChatCredits > liveTotal)
+            {
+                liveTotal = null;
+                responses = Array.Empty<decimal>();
+                partialLive = true;
+            }
+            if (liveTotal.HasValue)
+            {
+                HasSessionCost = true;
+                SessionCostText = "Session cost (Visual Studio): " + Credits(liveTotal) + " credits";
+                SessionCostCompactText = "Session cost " + Credits(liveTotal);
+                SessionCostNote = "Live from Visual Studio for the selected chat. Separate from GitHub account usage and recorded local totals; not added to either.";
+            }
+            else if (activeChatKnown && IsConnected && recordedChatCredits.HasValue)
+            {
+                HasSessionCost = true;
+                SessionCostText = "Session cost (recorded history fallback): " + Credits(recordedChatCredits) + " credits";
+                SessionCostCompactText = "Recorded chat " + Credits(recordedChatCredits);
+                SessionCostNote = partialLive
+                    ? "Visual Studio's live value covers only responses received in this instance. Showing recorded history for the whole chat; it may lag behind new responses. No account or monthly totals are substituted."
+                    : "Visual Studio's live value is unavailable. Showing recorded history for the selected chat; it may lag behind the popup. No account or monthly totals are substituted.";
+            }
+            else
+            {
+                SessionCostText = "Session cost: unavailable";
+                SessionCostCompactText = "Chat unavailable";
+                SessionCostNote = activeChatKnown
+                    ? "Neither the live value nor matching recorded history is available. No zero or another chat's value is substituted."
+                    : "Active chat not detected; session cost is unavailable.";
+            }
+            if (responses.Length > 0) BuildLiveBars(responses);
+            if (liveTotal.HasValue)
+            {
+                if (!HasChat)
+                {
+                    HasChat = true;
+                    Bars = Array.Empty<DisplayBar>();
+                    BarsCaption = BarsSummary = LastText = "";
+                }
+                ChatText = "Session cost " + Credits(liveTotal);
+                CurrentChatCostText = EstimatedCostText(liveTotal);
+            }
+            else if (responses.Length > 0)
+            {
+                var recorded = IsConnected ? recordedChatCredits : null;
+                ChatText = "This chat " + Credits(recorded);
+                CurrentChatCostText = EstimatedCostText(recorded);
+            }
+            if (IsPaused) SessionCostNote += " Automatic updates are paused.";
+            BuildAccessibleSummary();
+        }
+
+        private static decimal? LiveCredits(double? value) =>
+            value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value) && value.Value >= 0 && value.Value < 1e15
+                ? (decimal)value.Value : (decimal?)null;
+
+        private void BuildLiveBars(decimal[] responses)
+        {
+            var first = Math.Max(0, responses.Length - MaximumBars);
+            var shown = responses.Skip(first).ToArray();
+            var maximum = shown.Max();
+            HasChat = true;
+            Bars = shown.Select((credits, index) => new DisplayBar
+            {
+                TurnIndex = first + index,
+                Fraction = maximum > 0 ? (double)(credits / maximum) : 0,
+                IsNewest = index == shown.Length - 1,
+                Tooltip = "Response " + (first + index + 1).ToString(CultureInfo.InvariantCulture) + ": " + Credits(credits) + " credits · " + EstimatedCostText(credits)
+            }).ToArray();
+            BarsCaption = "LAST " + shown.Length.ToString(CultureInfo.InvariantCulture) + " RESPONSES";
+            var last = shown[shown.Length - 1];
+            LastText = "last " + Credits(last);
+            BarsSummary = "Last " + Credits(last) + " · Avg " + Credits(shown.Average()) + " · Max " + Credits(maximum);
+        }
 
         // Square-root scale: one very large turn no longer flattens the smaller ones into slivers. Exact values stay in the tooltips.
         public static double BarHeightFor(double fraction, double maxHeight, double minHeight)
@@ -176,6 +276,12 @@ namespace CopilotUsageMeter.Panel.Core
         public static string Credits(decimal? value, string unknown = "unavailable") =>
             value.HasValue ? value.Value.ToString("#,##0.#", CultureInfo.InvariantCulture) : unknown;
 
+        private static string DollarValue(decimal credits) =>
+            "$" + (credits * DollarValuePerCredit).ToString("#,##0.00############################", CultureInfo.InvariantCulture);
+
+        private static string EstimatedCostText(decimal? credits) =>
+            credits.HasValue ? DollarValue(credits.Value) + " estd." : "unavailable";
+
         public static UsageDisplay Create(UsageSnapshot? snapshot, bool connected, DateTimeOffset now, TimeZoneInfo? zone = null, bool versionMismatch = false)
         {
             zone ??= TimeZoneInfo.Local;
@@ -192,13 +298,22 @@ namespace CopilotUsageMeter.Panel.Core
             result.BuildChat(snapshot.Local, zone);
             result.BuildProblems(snapshot, connected, zone);
             result.BuildRows(snapshot, zone);
-            result.AccessibleSummary = "Copilot usage: GitHub " + result.GitHubSummary
-                + (result.HasChat ? "; " + result.ChatText : "") + (result.StateNote.Length > 0 ? "; " + result.StateNote : "");
+            result.BuildAccessibleSummary();
             return result;
+        }
+
+        private void BuildAccessibleSummary()
+        {
+            AccessibleSummary = "Copilot usage: GitHub " + GitHubSummary
+                + (GitHubCostText != "unavailable" ? "; calculated GitHub cost " + GitHubCostText : "")
+                + (LocalEstimatedCostText != "unavailable" ? "; local cost " + LocalEstimatedCostText : "")
+                + (HasChat ? "; " + ChatText + "; current-chat cost " + CurrentChatCostText : "")
+                + (StateNote.Length > 0 ? "; " + StateNote : "");
         }
 
         private void BuildAccount(AccountUsage account, bool connected, DateTimeOffset now, TimeZoneInfo zone)
         {
+            GitHubCostText = account.Status == "available" && account.Consumed.HasValue ? DollarValue(account.Consumed.Value) : "unavailable";
             var period = PeriodStart(account.ResetUtc);
             GitHubTitle = "GITHUB ACCOUNT" + (string.IsNullOrEmpty(account.Login) ? "" : " · @" + account.Login) + (period.HasValue ? " · " + MonthName(period.Value) : "");
             if (account.ResetUtc.HasValue && period.HasValue)
@@ -400,6 +515,7 @@ namespace CopilotUsageMeter.Panel.Core
             var chatTotal = ChatTotal(local.CurrentChat);
             var repository = local.RepositoryCredits;
             var overall = local.OverallCredits;
+            LocalEstimatedCostText = LocalAvailable ? EstimatedCostText(overall) : "unavailable";
             var segments = new List<LocalSegment>();
             if (LocalAvailable)
             {
@@ -412,8 +528,8 @@ namespace CopilotUsageMeter.Panel.Core
                 var other = overall.Value - (knownRepository ?? chat);
                 segments.Add(Segment(LocalSegmentKind.Other, knownRepository.HasValue ? "Other repos" : "Rest of local use", other));
                 LocalNote = knownRepository.HasValue
-                    ? (HasChatTotal(local) ? "This repo totals " + Credits(knownRepository) + " (includes this chat). " : "Repo total includes any chats. ") + "Local figures are not added to the GitHub total."
-                    : "Local figures are not added to the GitHub total.";
+                    ? (HasChatTotal(local) ? "This repo totals " + Credits(knownRepository) + " (includes this chat). " : "Repo total includes any chats. ") + "Local figures are not added to the GitHub total. Local cost estimates use " + DollarValuePerCreditText + " per credit."
+                    : "Local figures are not added to the GitHub total. Local cost estimates use " + DollarValuePerCreditText + " per credit.";
             }
             else
             {
@@ -428,7 +544,7 @@ namespace CopilotUsageMeter.Panel.Core
         private static LocalSegment Segment(LocalSegmentKind kind, string label, decimal credits)
         {
             credits = Math.Max(0m, credits);
-            return new LocalSegment { Kind = kind, Label = label, Credits = credits, Text = Credits(credits) };
+            return new LocalSegment { Kind = kind, Label = label, Credits = credits, Text = Credits(credits), EstimatedCostText = EstimatedCostText(credits) };
         }
 
         // The tool's whole-chat total wins; older payloads only have the newest turns to sum.
@@ -464,10 +580,13 @@ namespace CopilotUsageMeter.Panel.Core
                 Fraction = maximum > 0 && turn.Credits.HasValue ? (double)(turn.Credits.Value / maximum) : 0,
                 IsNewest = index == turns.Length - 1,
                 Tooltip = "Turn " + turn.TurnIndex.ToString(CultureInfo.InvariantCulture) + ": " + Number(turn.Credits) + " credits"
+                    + (turn.Credits.HasValue ? " · " + EstimatedCostText(turn.Credits) : "")
                     + (turn.TimestampUtc.HasValue ? " · " + Day(turn.TimestampUtc.Value, zone) + ", " + Clock(turn.TimestampUtc.Value, zone) : "")
             }).ToArray();
             var total = ChatTotal(chat);
+            recordedChatCredits = chat.TotalCredits is >= 0 ? chat.TotalCredits : null;
             ChatText = "This chat " + Credits(total);
+            CurrentChatCostText = EstimatedCostText(total);
             BarsCaption = "LAST " + turns.Length.ToString(CultureInfo.InvariantCulture) + " TURNS";
             var last = turns[turns.Length - 1].Credits;
             LastText = "last " + Credits(last, "n/a");
@@ -483,6 +602,7 @@ namespace CopilotUsageMeter.Panel.Core
                 new DisplayRow("Status", AccountStatus(account.Status)),
                 new DisplayRow("Account", account.Login ?? "Not signed in"),
                 new DisplayRow("Used", account.Consumed.HasValue ? Number(account.Consumed) + (PercentText.Length > 0 ? " (" + PercentText + " of allowance)" : "") : "unavailable"),
+                new DisplayRow("Calculated cost", GitHubCostText == "unavailable" ? "unavailable" : GitHubCostText + " at " + DollarValuePerCreditText + "/credit (not an invoice amount)"),
                 new DisplayRow("Allowance", account.IsUnlimited ? "Unlimited" : Number(account.Allowance)),
                 new DisplayRow("Reported remaining", Number(account.Remaining)),
                 new DisplayRow("Unit", account.Unit),
@@ -498,7 +618,10 @@ namespace CopilotUsageMeter.Panel.Core
                 new DisplayRow("Status", AccountStatus(local.Status)),
                 new DisplayRow("Month (UTC)", local.WindowStartUtc.HasValue ? local.WindowStartUtc.Value.ToUniversalTime().ToString("yyyy-MM", CultureInfo.InvariantCulture) : "unknown"),
                 new DisplayRow("All local use", local.OverallCredits.HasValue ? Credits(local.OverallCredits) + " credits" : "unavailable"),
+                new DisplayRow("All local cost", LocalEstimatedCostText),
                 new DisplayRow("This repository", (local.RepositoryCredits.HasValue ? Credits(local.RepositoryCredits) + " credits" : "unavailable") + " (exact recorded GitHub origin, not folder attribution)"),
+                new DisplayRow("This repository cost", LocalAvailable && local.RepositoryCredits.HasValue ? EstimatedCostText(local.RepositoryCredits) : "unavailable"),
+                new DisplayRow("This chat cost", CurrentChatCostText),
                 new DisplayRow("Tokens processed", local.Status == "available"
                     ? "input " + local.InputTokens.ToString("#,##0", CultureInfo.InvariantCulture) + " · output " + local.OutputTokens.ToString("#,##0", CultureInfo.InvariantCulture)
                     : "unavailable"),

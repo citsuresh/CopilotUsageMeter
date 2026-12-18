@@ -16,8 +16,11 @@
 .PARAMETER ProjectPath       VSIX project (default src\CopilotUsageMeter.Panel.Vsix\CopilotUsageMeter.Panel.Vsix.csproj).
 .PARAMETER ExtensionId       Identity Id used for the uninstall.
 .PARAMETER UpdateTimeoutSeconds  Wait limit for /updateconfiguration.
+.PARAMETER BuildProperty     Extra MSBuild properties for the build, for example EnableLiveSessionCostPrototype=true. Ignored with -SkipBuild.
+.PARAMETER CloseExp          Gracefully close (CloseMainWindow, no force-stop) running devenv processes started with /RootSuffix Exp before installing. Never touches other instances; use only with the user's approval.
+.PARAMETER VerifyHashes      After installing, run Test-VsixAssemblyHashes.ps1 against the package and the build output.
 .NOTES
-  Modifies: the manifest and Directory.Build.props (only when -Version is given), build output, the Exp extension hive. Starts one devenv.
+  Modifies: the manifest and Directory.Build.props (only when -Version is given), build output, the Exp extension hive. Starts one devenv. With -CloseExp it also closes running Exp devenv windows.
   Example: .\scripts\agent\Deploy-ExpVsix.ps1 -Version 0.1.12
 #>
 [CmdletBinding()]
@@ -33,7 +36,10 @@ param(
     [string]$SolutionPath,
     [string]$ProjectPath,
     [string]$ExtensionId = 'CopilotUsageMeter.Panel.citsuresh',
-    [int]$UpdateTimeoutSeconds = 120
+    [int]$UpdateTimeoutSeconds = 120,
+    [string[]]$BuildProperty = @(),
+    [switch]$CloseExp,
+    [switch]$VerifyHashes
 )
 $ErrorActionPreference = 'Stop'
 Remove-Item Env:DOTNET_ROOT -ErrorAction SilentlyContinue
@@ -63,8 +69,22 @@ if ($Version) {
     Write-Host "Manifest and Directory.Build.props version: $Version"
 }
 
+if ($CloseExp) {
+    # Only processes whose command line carries the Exp root suffix; the main instances are never matched.
+    $expProcesses = Get-CimInstance Win32_Process -Filter "Name='devenv.exe'" |
+        Where-Object { $_.CommandLine -match '/RootSuffix[:\s]+Exp\b' }
+    foreach ($proc in $expProcesses) {
+        $running = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
+        if (-not $running) { continue }
+        $running.CloseMainWindow() | Out-Null
+        if (-not $running.WaitForExit(60000)) { throw "Exp devenv PID $($proc.ProcessId) did not close; close it manually (for example a save prompt) and retry." }
+        Write-Host "Closed Exp devenv PID $($proc.ProcessId)"
+    }
+}
+
 if (-not $SkipBuild) {
-    & $msbuild $ProjectPath -restore:false -m "-p:Configuration=$Configuration" -p:DeployExtension=false -p:VsixDeployOnDebug=false -verbosity:quiet -nologo
+    $extra = @($BuildProperty | ForEach-Object { "-p:$_" })
+    & $msbuild $ProjectPath -restore:false -m "-p:Configuration=$Configuration" -p:DeployExtension=false -p:VsixDeployOnDebug=false @extra -verbosity:quiet -nologo
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 }
 if (-not (Test-Path $vsix)) { throw "VSIX not found: $vsix" }
@@ -87,6 +107,10 @@ Write-Host "Installed: $installed"
 $expected = [regex]::Match([IO.File]::ReadAllText($manifest), '<Identity[^>]*\sVersion="([^"]*)"').Groups[1].Value
 if (-not ($installed | Where-Object { $_ -match "\sVersion=`"$([regex]::Escape($expected))`"" })) {
     throw "Install verification failed: the Exp hive does not contain version $expected (stale or failed install)."
+}
+
+if ($VerifyHashes) {
+    & (Join-Path $PSScriptRoot 'Test-VsixAssemblyHashes.ps1') -VsixPath $vsix -BuildDirectory (Split-Path $vsix)
 }
 
 if (-not $NoLaunch) {

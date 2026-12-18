@@ -261,7 +261,22 @@ try {
         }
         $checks++
     }
-    Write-Output "PASS: $checks real-view checks (legacy/Changes/artifacts placement, collapsed-artifact visibility, growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress and clearing account/manual/chat progress)."
+    $snapshot.Local.Status = 'unavailable'
+    $view.Update($snapshot, $true, 'Connected', $null, $false)
+    $addChart = $viewType.GetMethod('AddChart', $flags)
+    if ($null -eq $addChart) { throw 'The compact popup chart renderer is missing.' }
+    $chartHost = New-Object Windows.Controls.StackPanel
+    $chartArguments = [object[]]@($chartHost.PSObject.BaseObject, 400.0)
+    $null = $addChart.Invoke($view, $chartArguments)
+    $chatCostLine = @($chartHost.Children | Where-Object {
+        $_ -is [Windows.Controls.TextBlock] -and $_.Text.Contains('This chat 16') -and $_.Text.Contains('$0.16 estd.')
+    })
+    if (-not $chatCostLine.Count) {
+        $renderedText = @($chartHost.Children | Where-Object { $_ -is [Windows.Controls.TextBlock] } | ForEach-Object { $_.Text }) -join ' | '
+        throw "The popup chart hid an available chat cost when monthly local usage was unavailable. Rendered: $renderedText"
+    }
+    $checks++
+    Write-Output "PASS: $checks real-view checks (legacy/Changes/artifacts placement, collapsed-artifact visibility, growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress, clearing account/manual/chat progress and chat cost with unavailable monthly data)."
 }
 finally {
     [CompactLayoutAssemblyResolver]::Detach()

@@ -73,6 +73,10 @@ namespace CopilotUsageMeter.Panel.Vsix
         private readonly Border popupHost = new Border { BorderThickness = new Thickness(1), Focusable = true };
         private UsageDisplay display = UsageDisplay.Create(null, false, DateTimeOffset.UtcNow);
         private bool connected;
+        private bool sessionCostPrototype;
+        private bool activeChatKnown;
+        private double? visualStudioSessionCost;
+        private double[]? visualStudioResponseCosts;
         private string? placementNote;
         private bool confirmingLogOut;
         private string signature = "";
@@ -197,6 +201,14 @@ namespace CopilotUsageMeter.Panel.Vsix
             Rebuild(force: true);
         }
 
+        public void SetSessionCost(double? credits, bool activeChatKnown, double[]? responseCosts = null)
+        {
+            sessionCostPrototype = true;
+            visualStudioSessionCost = credits;
+            visualStudioResponseCosts = responseCosts;
+            this.activeChatKnown = activeChatKnown;
+        }
+
         public void Update(UsageSnapshot? snapshot, bool connected, string connectionStatus, string? placementNote, bool busy = false)
         {
             this.connected = connected;
@@ -204,6 +216,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             this.placementNote = placementNote;
             mismatch = !connected && connectionStatus == PipeUsageClient.VersionMismatchStatus;
             display = UsageDisplay.Create(snapshot, connected, DateTimeOffset.UtcNow, versionMismatch: mismatch);
+            if (sessionCostPrototype) display.ApplySessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts);
             Rebuild(force: false);
         }
 
@@ -243,10 +256,11 @@ namespace CopilotUsageMeter.Panel.Vsix
         private string Signature(Tier tier, int barCount) => string.Join("|", new object?[]
         {
             tier, barCount, connected, mismatch, busy, display.Level, display.IsStale, display.IsPaused, display.HasChat, display.Severity, display.ProblemTooltip,
-            display.UsedFraction?.ToString("0.###"), display.PaceFraction?.ToString("0.###"), display.GitHubHeadline, display.GitHubCompactHeadline, display.PercentText,
-            display.PaceText, display.ScheduleText, display.StateNote, display.LocalTotalText, display.LocalNote, display.ChatText,
+            display.UsedFraction?.ToString("0.###"), display.PaceFraction?.ToString("0.###"), display.GitHubHeadline, display.GitHubCompactHeadline, display.GitHubCostText, display.PercentText,
+            display.PaceText, display.ScheduleText, display.StateNote, display.LocalTotalText, display.LocalEstimatedCostText, display.LocalNote, display.ChatText, display.CurrentChatCostText,
+            display.SessionCostText, display.SessionCostNote,
             display.BarsSummary, display.LastText, placementNote, confirmingLogOut, popup.IsOpen,
-            string.Join(",", display.Segments.Select(s => s.Text)), string.Join(",", display.Bars.Select(b => b.Tooltip + b.Fraction.ToString("0.##")))
+            string.Join(",", display.Segments.Select(s => s.Text + s.EstimatedCostText)), string.Join(",", display.Bars.Select(b => b.Tooltip + b.Fraction.ToString("0.##")))
         });
 
         private int BarCountForTier(Tier tier)
@@ -323,7 +337,9 @@ namespace CopilotUsageMeter.Panel.Vsix
                     });
                     headline = fraction;
                 }
-                headline.ToolTip = display.GitHubSummary + (display.StateNote.Length > 0 ? " · " + display.StateNote : "");
+                headline.ToolTip = display.GitHubSummary
+                    + (display.GitHubCostText != "unavailable" ? "\n" + display.GitHubCostNote + " " + display.GitHubCostText : "")
+                    + (display.StateNote.Length > 0 ? " · " + display.StateNote : "");
                 AddRowItem(headline);
             }
             var rowSeverity = RowSeverity();
@@ -346,9 +362,13 @@ namespace CopilotUsageMeter.Panel.Vsix
                 pill.MinWidth = 80;
                 pill.Margin = new Thickness(RowGap * 2, 0, 6, 0);
                 AddRowItem(pill, stretch: true);
-                AddRowItem(Label(display.LocalAvailable
-                    ? (display.HasChat ? display.ChatText + " · " : "") + "Local " + display.LocalTotalText.Replace(" total", "")
-                    : "Local unavailable"));
+                var localLabel = Label(display.LocalAvailable
+                    ? "Local " + display.LocalTotalText.Replace(" total", "")
+                    : "Local unavailable");
+                localLabel.ToolTip = display.LocalAvailable
+                    ? "Local cost estimate: " + display.LocalEstimatedCostText + " at " + UsageDisplay.DollarValuePerCreditText + "/credit."
+                    : display.LocalNote;
+                AddRowItem(localLabel);
             }
             else if (display.HasChat)
             {
@@ -366,6 +386,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                 AddRowItem(strip);
                 if (tier == Tier.Wide) AddRowItem(Label(display.LastText, muted: true));
             }
+            if (tier == Tier.Wide && display.HasChat) AddRowItem(Label(display.ChatText, margin: new Thickness(RowGap * 2, 0, 0, 0)));
         }
 
         private void AddRowItem(FrameworkElement item, bool stretch = false)
@@ -551,7 +572,14 @@ namespace CopilotUsageMeter.Panel.Vsix
             if (display.AccountProblem != null && connected)
                 host.Children.Add(ProblemBlock(display.AccountProblem, new Thickness(0, 0, 0, 2)));
             else
+            {
                 host.Children.Add(WithRefresh(Label(display.GitHubSummary, bold: true, wrap: true), !hasSchedule));
+                if (display.GitHubCostText != "unavailable")
+                {
+                    host.Children.Add(Label("Calculated cost: " + display.GitHubCostText, bold: true, wrap: true));
+                    host.Children.Add(Label(display.GitHubCostNote, muted: true, wrap: true));
+                }
+            }
             if (display.PaceText.Length > 0) host.Children.Add(Label(display.PaceText, muted: true));
             if (hasSchedule) host.Children.Add(WithRefresh(Label(display.ScheduleText, muted: true, wrap: true), true));
             if (display.StateNote.Length > 0 && connected)
@@ -574,9 +602,10 @@ namespace CopilotUsageMeter.Panel.Vsix
             pill.Margin = new Thickness(0, 6, 0, 4);
             host.Children.Add(pill);
             host.Children.Add(Label(display.LocalTotalText, bold: true));
+            host.Children.Add(Label(display.LocalEstimatedCostText, bold: true));
             var chips = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
             foreach (var segment in display.Segments) chips.Children.Add(Chip(segment));
-            if (!display.HasChat) chips.Children.Add(Label("No active chat", muted: true, margin: new Thickness(0, 0, 10, 0)));
+            if (!display.HasChat) chips.Children.Add(Label(sessionCostPrototype ? "Chat history unavailable" : "No active chat", muted: true, margin: new Thickness(0, 0, 10, 0)));
             host.Children.Add(chips);
             host.Children.Add(Label(display.LocalNote, muted: true, wrap: true));
             if (display.LocalProblem != null && connected) host.Children.Add(ProblemBlock(display.LocalProblem, new Thickness(0, 6, 0, 0)));
@@ -586,14 +615,25 @@ namespace CopilotUsageMeter.Panel.Vsix
         {
             if (!display.HasChat)
             {
-                host.Children.Add(Label("No active chat. The turn chart appears when a chat is active.", muted: true, wrap: true, margin: new Thickness(0, 12, 0, 0)));
+                host.Children.Add(Label(sessionCostPrototype
+                    ? "Recorded turn history is unavailable. Live session cost does not provide per-turn details."
+                    : "No active chat. The turn chart appears when a chat is active.", muted: true, wrap: true, margin: new Thickness(0, 12, 0, 0)));
+                return;
+            }
+            if (display.Bars.Length == 0)
+            {
+                host.Children.Add(Label(display.ChatText + " · " + display.CurrentChatCostText, bold: true, wrap: true, margin: new Thickness(0, 12, 0, 0)));
+                if (sessionCostPrototype) host.Children.Add(Label(display.SessionCostNote, muted: true, wrap: true));
                 return;
             }
             host.Children.Add(Label(display.BarsCaption, muted: true, bold: true, size: 11, margin: new Thickness(0, 12, 0, 0)));
+            if (!display.LocalAvailable || sessionCostPrototype)
+                host.Children.Add(Label(display.ChatText + " · " + display.CurrentChatCostText, bold: true, wrap: true));
             var strip = new StackPanel { Orientation = Orientation.Horizontal, Height = 44, Margin = new Thickness(0, 4, 0, 4), HorizontalAlignment = HorizontalAlignment.Left };
             for (var index = 0; index < display.Bars.Length; index++) strip.Children.Add(BarButton(display.Bars[index], index, display.Bars.Length, Math.Max(3, Math.Min(12, Math.Floor(availableWidth / Math.Max(1, display.Bars.Length)) - 1)), 42, 1));
             host.Children.Add(strip);
             if (display.BarsSummary.Length > 0) host.Children.Add(Label(display.BarsSummary, muted: true, wrap: true));
+            if (sessionCostPrototype) host.Children.Add(Label(display.SessionCostNote, muted: true, wrap: true));
         }
 
         private FrameworkElement Toolbar()
@@ -637,7 +677,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             if (display.UsedFraction.HasValue)
             {
                 var color = !display.IsConnected ? Grey : display.Level == GitHubLevel.Over ? Red : display.Level == GitHubLevel.Warning ? Orange : Blue;
-                var used = new Border { Background = color, Opacity = UsageTheme.Opacity(display.IsStale || !display.IsConnected ? 0.55 : 1), ToolTip = "Used this month: " + display.GitHubSummary };
+                var used = new Border { Background = color, Opacity = UsageTheme.Opacity(display.IsStale || !display.IsConnected ? 0.55 : 1), ToolTip = "Used this month: " + display.GitHubSummary + (display.GitHubCostText != "unavailable" ? "\n" + display.GitHubCostNote + " " + display.GitHubCostText : "") };
                 grid.Children.Add(SplitColumns(display.UsedFraction.Value, used, HorizontalAlignment.Stretch));
                 Highlight(used);
                 if (display.PaceFraction.HasValue)
@@ -678,14 +718,16 @@ namespace CopilotUsageMeter.Panel.Vsix
         {
             var grid = new Grid { Height = height, VerticalAlignment = VerticalAlignment.Center, Background = Track };
             if (width > 0) grid.Width = width; else grid.HorizontalAlignment = HorizontalAlignment.Stretch;
-            var summary = display.LocalAvailable ? display.LocalTotalText + ": " + string.Join(", ", display.Segments.Select(s => s.Label + " " + s.Text)) : "Local usage unavailable";
+            var summary = display.LocalAvailable
+                ? display.LocalTotalText + ": " + string.Join(", ", display.Segments.Select(s => s.Label + " " + s.Text + " (" + s.EstimatedCostText + ")")) + "; " + display.LocalEstimatedCostText
+                : "Local usage unavailable";
             AutomationProperties.SetName(grid, "Local use " + summary);
             grid.ToolTip = summary;
             var index = 0;
             foreach (var segment in display.Segments)
             {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength((double)segment.Credits, GridUnitType.Star) });
-                var border = new Border { Background = SegmentBrush(segment.Kind), Opacity = UsageTheme.Opacity(display.IsConnected ? 1 : 0.55), ToolTip = segment.Label + ": " + segment.Text + " credits (local, this machine)" };
+                var border = new Border { Background = SegmentBrush(segment.Kind), Opacity = UsageTheme.Opacity(display.IsConnected ? 1 : 0.55), ToolTip = segment.Label + ": " + segment.Text + " credits (local, this machine) · " + segment.EstimatedCostText };
                 Grid.SetColumn(border, index++);
                 Highlight(border);
                 grid.Children.Add(border);
@@ -707,7 +749,7 @@ namespace CopilotUsageMeter.Panel.Vsix
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0) };
             panel.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = SegmentBrush(segment.Kind), Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-            panel.Children.Add(Label(segment.Label + " " + segment.Text));
+            panel.Children.Add(Label(segment.Label + " " + segment.Text + " · " + segment.EstimatedCostText));
             return panel;
         }
 
