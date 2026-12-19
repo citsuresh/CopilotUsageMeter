@@ -59,6 +59,7 @@ namespace CopilotUsageMeter.Panel.Core
         public int TurnIndex { get; set; }
         public double Fraction { get; set; }
         public bool IsNewest { get; set; }
+        public bool IsInProgress { get; set; }
         public string Tooltip { get; set; } = "";
     }
 
@@ -133,6 +134,9 @@ namespace CopilotUsageMeter.Panel.Core
         public string BarsCaption { get; private set; } = "";
         public string BarsSummary { get; private set; } = "";
         public string LastText { get; private set; } = "";
+        public bool HasLiveResponseBars { get; private set; }
+        public bool HasInProgressResponse { get; private set; }
+        public decimal? InProgressResponseCredits { get; private set; }
         public DisplayBar[] Bars { get; private set; } = Array.Empty<DisplayBar>();
 
         public DisplayRow[] AccountRows { get; private set; } = Array.Empty<DisplayRow>();
@@ -146,9 +150,13 @@ namespace CopilotUsageMeter.Panel.Core
 
         // Live Visual Studio values for the selected chat drive the usual chat label and bars; recorded history is the fallback.
         // Neither is added to the GitHub or local monthly totals.
-        public void ApplySessionCost(double? visualStudioCredits, bool activeChatKnown, IReadOnlyList<double>? liveResponseCosts = null)
+        public void ApplySessionCost(double? visualStudioCredits, bool activeChatKnown,
+            IReadOnlyList<double>? liveResponseCosts = null, bool responseInProgress = false, double? sessionCostBeforeResponse = null)
         {
             HasSessionCost = false;
+            HasLiveResponseBars = false;
+            HasInProgressResponse = false;
+            InProgressResponseCredits = null;
             var liveTotal = activeChatKnown ? LiveCredits(visualStudioCredits) : null;
             var responses = activeChatKnown && liveResponseCosts != null
                 ? liveResponseCosts.Select(cost => LiveCredits(cost)).Where(cost => cost.HasValue).Select(cost => cost!.Value).ToArray()
@@ -187,7 +195,16 @@ namespace CopilotUsageMeter.Panel.Core
                     ? "Neither the live value nor matching recorded history is available. No zero or another chat's value is substituted."
                     : "Active chat not detected; session cost is unavailable.";
             }
-            if (responses.Length > 0) BuildLiveBars(responses);
+            var completedResponseCredits = responses.Sum();
+            // The cost added since the reply started; the sum of completed footers misses costs without a footer and would inflate it.
+            var pendingBaseline = LiveCredits(sessionCostBeforeResponse) ?? completedResponseCredits;
+            var pendingCredits = liveTotal.HasValue && responseInProgress && liveTotal.Value > pendingBaseline
+                ? liveTotal.Value - pendingBaseline : (decimal?)null;
+            if (responses.Length > 0 || pendingCredits.HasValue)
+            {
+                HasLiveResponseBars = true;
+                BuildLiveBars(responses, pendingCredits);
+            }
             if (liveTotal.HasValue)
             {
                 if (!HasChat)
@@ -205,6 +222,11 @@ namespace CopilotUsageMeter.Panel.Core
                 ChatText = "This chat " + Credits(recorded);
                 CurrentChatCostText = EstimatedCostText(recorded);
             }
+            if (pendingCredits.HasValue)
+            {
+                HasInProgressResponse = true;
+                InProgressResponseCredits = pendingCredits.Value;
+            }
             if (IsPaused) SessionCostNote += " Automatic updates are paused.";
             BuildAccessibleSummary();
         }
@@ -213,23 +235,48 @@ namespace CopilotUsageMeter.Panel.Core
             value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value) && value.Value >= 0 && value.Value < 1e15
                 ? (decimal)value.Value : (decimal?)null;
 
-        private void BuildLiveBars(decimal[] responses)
+        private void BuildLiveBars(decimal[] responses, decimal? pendingCredits)
         {
-            var first = Math.Max(0, responses.Length - MaximumBars);
+            var completedBarLimit = pendingCredits.HasValue ? MaximumBars - 1 : MaximumBars;
+            var first = Math.Max(0, responses.Length - completedBarLimit);
             var shown = responses.Skip(first).ToArray();
-            var maximum = shown.Max();
-            HasChat = true;
-            Bars = shown.Select((credits, index) => new DisplayBar
+            var maximum = shown.Length == 0 ? pendingCredits.GetValueOrDefault() : shown.Max();
+            if (pendingCredits.HasValue) maximum = Math.Max(maximum, pendingCredits.Value);
+            var bars = shown.Select((credits, index) => new DisplayBar
             {
                 TurnIndex = first + index,
                 Fraction = maximum > 0 ? (double)(credits / maximum) : 0,
-                IsNewest = index == shown.Length - 1,
+                IsNewest = !pendingCredits.HasValue && index == shown.Length - 1,
                 Tooltip = "Response " + (first + index + 1).ToString(CultureInfo.InvariantCulture) + ": " + Credits(credits) + " credits · " + EstimatedCostText(credits)
-            }).ToArray();
-            BarsCaption = "LAST " + shown.Length.ToString(CultureInfo.InvariantCulture) + " RESPONSES";
-            var last = shown[shown.Length - 1];
-            LastText = "last " + Credits(last);
-            BarsSummary = "Last " + Credits(last) + " · Avg " + Credits(shown.Average()) + " · Max " + Credits(maximum);
+            }).ToList();
+            HasChat = true;
+            if (pendingCredits.HasValue)
+            {
+                var responseNumber = responses.Length + 1;
+                bars.Add(new DisplayBar
+                {
+                    TurnIndex = responses.Length,
+                    Fraction = maximum > 0 ? (double)(pendingCredits.Value / maximum) : 0,
+                    IsNewest = true,
+                    IsInProgress = true,
+                    Tooltip = "Response " + responseNumber.ToString(CultureInfo.InvariantCulture) + " (in progress): "
+                        + Credits(pendingCredits.Value) + " credits · " + EstimatedCostText(pendingCredits.Value)
+                });
+                BarsCaption = shown.Length == 0 ? "CURRENT RESPONSE" : "LAST " + shown.Length.ToString(CultureInfo.InvariantCulture)
+                    + (shown.Length == 1 ? " RESPONSE" : " RESPONSES") + " + CURRENT";
+                LastText = Credits(pendingCredits.Value);
+                BarsSummary = "Current response in progress: " + Credits(pendingCredits.Value) + " credits"
+                    + (shown.Length > 0 ? " · Last complete " + Credits(shown[shown.Length - 1]) : "");
+            }
+            else if (shown.Length > 0)
+            {
+                BarsCaption = "LAST " + shown.Length.ToString(CultureInfo.InvariantCulture)
+                    + (shown.Length == 1 ? " RESPONSE" : " RESPONSES");
+                var last = shown[shown.Length - 1];
+                LastText = "last " + Credits(last);
+                BarsSummary = "Last " + Credits(last) + " · Avg " + Credits(shown.Average()) + " · Max " + Credits(maximum);
+            }
+            Bars = bars.ToArray();
         }
 
         // Square-root scale: one very large turn no longer flattens the smaller ones into slivers. Exact values stay in the tooltips.
@@ -247,11 +294,11 @@ namespace CopilotUsageMeter.Panel.Core
         }
 
         // How many of the newest bars fit; fewer than the minimum is not a readable chart, so none are shown.
-        public static int BarCountFor(double availableWidth, int available)
+        public static int BarCountFor(double availableWidth, int available, bool allowFewerThanMinimum = false)
         {
             var fit = (int)Math.Floor(Math.Max(0, availableWidth) / BarSlotWidth);
             var count = Math.Min(Math.Min(MaximumBars, available), fit);
-            return count < MinimumVisibleBars ? 0 : count;
+            return count < MinimumVisibleBars && !allowFewerThanMinimum ? 0 : count;
         }
 
         public static string Number(decimal? value, string unknown = "unavailable") =>
@@ -308,6 +355,7 @@ namespace CopilotUsageMeter.Panel.Core
                 + (GitHubCostText != "unavailable" ? "; calculated GitHub cost " + GitHubCostText : "")
                 + (LocalEstimatedCostText != "unavailable" ? "; local cost " + LocalEstimatedCostText : "")
                 + (HasChat ? "; " + ChatText + "; current-chat cost " + CurrentChatCostText : "")
+                + (InProgressResponseCredits.HasValue ? "; response in progress " + Credits(InProgressResponseCredits) + " credits" : "")
                 + (StateNote.Length > 0 ? "; " + StateNote : "");
         }
 

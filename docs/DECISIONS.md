@@ -341,3 +341,18 @@ The live row uses Copilot's own term `Session cost N`; the recorded-history fall
 ## 2026-12-18 - Session cost promoted to the main instance
 
 The user approved promoting live session cost beyond Exp. The EnableLiveSessionCostPrototype compile flag and the Exp-only runtime gate were removed, so the feature is always on. This supersedes the opt-in/Exp-only statement in the previous entry. Version 0.1.31 was installed into the main instance with scripts\agent\Install-MainVsix.ps1 (six DLLs matched the package) and the user confirmed Session cost shows in the main instance. 823 architecture tests and 164 offscreen layout checks passed. The tray was not changed.
+
+## 2026-12-19 - First-reply live response bar
+
+- Decision: while the selected chat has a pending response footer, show a blue bar for the positive difference between Visual Studio's live session cost and the sum of completed numeric response-footer costs. Ease the height toward its live target and pulse until the pending footer clears; then render it as a completed response bar. No timeout. Respect Windows client-area-animation settings; if animations are disabled, keep the bar at its current target height without pulsing.
+- Why: the user requested visible, updating usage during the first ongoing reply, distinct from completed response bars; the selected-chat footer provides pending state without reading message text. No protocol, account/monthly total or persistence behavior changes.
+- Verification/limits: the user screenshot exposed that the initial 0.1.32 build did not invoke the animation updater during row rebuilds. The worktree fix now does; full Debug solution build passed with zero warnings/errors, 828 architecture tests and 209 real-view layout checks passed. Corrected Exp redeployment/live pulse and growth verification are still pending; the currently installed Exp package predates the fix. Main remains on 0.1.31.
+
+### 2026-12-19 - Pending value baseline and compact label
+
+- Decision: the pending value is the live session cost minus the cost recorded before the reply began (falling back to the footer sum if no baseline was seen). The label is a filled blue bolt plus value shown in every tier while pending; meter and Local pill minimum widths shrink while live bars exist, and stretch columns honour their item's minimum width.
+- Why: about 1.1 credits of session cost has no response footer, so the footer-based value began at 1.1 and ended at 0.2. User verified the final look in Exp. Limits: a first observation mid-reply has no baseline; 829 tests and 209 layout checks pass.
+
+### Verification update (2026-12-19)
+
+Corrected 0.1.32 was installed into Exp; the installer confirmed the identity version and all six packaged assemblies matched the build. New Exp PID 40216 launched. Live pulse, growth and completion handoff remain unverified; main remains on 0.1.31.

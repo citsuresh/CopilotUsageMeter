@@ -84,8 +84,8 @@ public sealed class ActiveChatIdentityTests
         Assert.Null(ActiveChatIdentity.ReadSessionCostSource(new Properties.HarnessSessionViewModel { SessionId = Id }, Id));
     }
 
-[Fact]
-public void ResponseCostsReadOnlyCompletedNumericFootersOfTheSelectedSession()
+    [Fact]
+    public void ResponseCostsReadOnlyCompletedNumericFootersOfTheSelectedSession()
     {
         var context = new Properties.HarnessSessionViewModel
         {
@@ -103,7 +103,11 @@ public void ResponseCostsReadOnlyCompletedNumericFootersOfTheSelectedSession()
                 }
             }
         };
-        Assert.Equal(new[] { 5.9, 5.8 }, ActiveChatIdentity.ReadResponseCosts(context, Id));
+        var costs = ActiveChatIdentity.ReadResponseCosts(context, Id, out var responseInProgress);
+        Assert.Equal(new[] { 5.9, 5.8 }, costs);
+        Assert.True(responseInProgress);
+        Assert.Null(ActiveChatIdentity.ReadResponseCosts(context, "00000000-0000-0000-0000-000000000002", out responseInProgress));
+        Assert.False(responseInProgress);
         Assert.Null(ActiveChatIdentity.ReadResponseCosts(context, "00000000-0000-0000-0000-000000000002"));
         Assert.Null(ActiveChatIdentity.ReadResponseCosts(new { SessionId = Id, context.ChatLog }, Id));
         context.ChatLog.Entries = Enumerable.Repeat<object>(new ChatResponseFooterContentViewModel(1), ActiveChatIdentity.MaximumResponseEntries + 1);

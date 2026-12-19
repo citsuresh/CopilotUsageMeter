@@ -261,6 +261,81 @@ try {
         }
         $checks++
     }
+    $liveSnapshot = New-Object CopilotUsageMeter.Contracts.UsageSnapshot
+    $liveSnapshot.Account.Status = 'available'
+    $liveSnapshot.Account.Allowance = 100000
+    $liveSnapshot.Account.Consumed = 17930
+    $liveSnapshot.Account.Remaining = 82070
+    $liveSnapshot.Account.AsOfUtc = [DateTimeOffset]::UtcNow
+    $liveSnapshot.Local.Status = 'available'
+    $liveSnapshot.Local.CurrentChat.Status = 'not_found'
+    $liveSnapshot.Local.CurrentChat.TotalCredits = $null
+    $liveSnapshot.Local.CurrentChat.Turns = @()
+    $liveView = [Activator]::CreateInstance($viewType, [object[]]@($send, $null, $fault))
+    $setSessionCost = $viewType.GetMethod('SetSessionCost')
+    if ($null -eq $setSessionCost) { throw 'The live session-cost renderer is missing.' }
+    foreach ($pending in $true, $false) {
+        $credits = 0.75
+        $responses = [double[]]@()
+        if (-not $pending) { $credits = 1.25; $responses = [double[]]@(1.25) }
+        $null = $setSessionCost.Invoke($liveView, [object[]]@([double]$credits, $true, $responses, [bool]$pending))
+        $liveView.Update($liveSnapshot, $true, 'Connected', $null, $false)
+        foreach ($width in $sequence) {
+            $liveView.Width = $width
+            $liveView.Measure((New-Object Windows.Size($width, 60)))
+            $liveView.Arrange((New-Object Windows.Rect(0, 0, $width, 60)))
+            $liveView.UpdateLayout()
+            $content = $contentField.GetValue($liveView)
+            $strips = @($content.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] -and $_.Height -eq 26 })
+            if ($strips.Count -ne 1 -or $strips[0].Children.Count -ne 1) {
+                $tierType = $viewType.GetNestedType('Tier', [Reflection.BindingFlags]'NonPublic')
+                $tierValue = [Enum]::Parse($tierType, 'Narrow')
+                $barSpace = $viewType.GetMethod('BarSpace', $flags).Invoke($liveView, [object[]]@($tierValue))
+                $compact = $viewType.GetField('compactLiveChartRow', $flags).GetValue($liveView)
+                $natural = $viewType.GetField('naturalWidth', $flags).GetValue($liveView)
+                $compactNatural = $viewType.GetField('compactNaturalWidth', $flags).GetValue($liveView)
+                $liveDisplay = $viewType.GetField('display', $flags).GetValue($liveView)
+                $hasLiveBars = $liveDisplay.GetType().GetProperty('HasLiveResponseBars').GetValue($liveDisplay, $null)
+                $hasPending = $liveDisplay.GetType().GetProperty('HasInProgressResponse').GetValue($liveDisplay, $null)
+                throw "The first live response bar is not visible at width=$width pending=$pending (hasLiveBars=$hasLiveBars hasPending=$hasPending bars=$($liveDisplay.Bars.Length) barSpace=$barSpace compact=$compact natural=$natural compactNatural=$compactNatural content=$($content.ActualWidth))."
+            }
+            $button = $strips[0].Children[0]
+            $tooltip = [Windows.Automation.AutomationProperties]::GetName($button)
+            if ($pending -and $tooltip -notlike 'Response 1 (in progress):*') { throw "Pending response tooltip is incorrect: $tooltip" }
+            if (-not $pending -and $tooltip -notlike 'Response 1:*') { throw "Completed first-response tooltip is incorrect: $tooltip" }
+            $pendingButton = $viewType.GetField('pendingBarButton', $flags).GetValue($liveView)
+            if ([object]::ReferenceEquals($pendingButton, $button) -ne $pending) { throw "Pending-bar animation state is incorrect at width=$width pending=$pending." }
+            if ($pending) {
+                $targetHeight = $viewType.GetField('pendingBarTargetHeight', $flags).GetValue($liveView)
+                if ([Math]::Abs($button.Height - $targetHeight) -gt $Tolerance) {
+                    throw "Unloaded pending bar did not take its current target height at width=$width (actual=$($button.Height) target=$targetHeight)."
+                }
+            }
+            $previousRight = 0.0
+            foreach ($child in $content.Children) {
+                $left = $child.TranslatePoint((New-Object Windows.Point(0, 0)), $content).X
+                $right = $left + $child.ActualWidth
+                if ($left -lt ($previousRight - $Tolerance) -or $right -gt ($content.ActualWidth + $Tolerance)) {
+                    throw "Clipped/overlapping live-response row item at width=$width pending=$pending."
+                }
+                $previousRight = $right
+            }
+            $checks++
+        }
+    }
+    $liveView.Width = [Math]::Max(560, [double]$sequence[-1])
+    $liveView.Measure((New-Object Windows.Size($liveView.Width, 60)))
+    $liveView.Arrange((New-Object Windows.Rect(0, 0, $liveView.Width, 60)))
+    $null = $setSessionCost.Invoke($liveView, [object[]]@([double]1.75, $true, [double[]]@(1.0), $true))
+    $liveView.Update($liveSnapshot, $true, 'Connected', $null, $false)
+    $initialPendingHeight = $viewType.GetField('pendingBarTargetHeight', $flags).GetValue($liveView)
+    $null = $setSessionCost.Invoke($liveView, [object[]]@([double]2.25, $true, [double[]]@(1.0), $true))
+    $liveView.Update($liveSnapshot, $true, 'Connected', $null, $false)
+    $increasedPendingHeight = $viewType.GetField('pendingBarTargetHeight', $flags).GetValue($liveView)
+    if ($increasedPendingHeight -le $initialPendingHeight) {
+        throw "The pending bar target height did not increase with live cost (before=$initialPendingHeight after=$increasedPendingHeight)."
+    }
+    $checks++
     $snapshot.Local.Status = 'unavailable'
     $view.Update($snapshot, $true, 'Connected', $null, $false)
     $addChart = $viewType.GetMethod('AddChart', $flags)
@@ -276,7 +351,7 @@ try {
         throw "The popup chart hid an available chat cost when monthly local usage was unavailable. Rendered: $renderedText"
     }
     $checks++
-    Write-Output "PASS: $checks real-view checks (legacy/Changes/artifacts placement, collapsed-artifact visibility, growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, stable unchanged update, six additional states, quiet local progress, clearing account/manual/chat progress and chat cost with unavailable monthly data)."
+    Write-Output "PASS: $checks real-view checks (legacy/Changes/artifacts placement, collapsed-artifact visibility, growing/shrinking widths, full row use, no clipping/overlap, meter tiers, turn limits/order/tooltips, first pending/completed response bars across widths, stable unchanged update, six additional states, quiet local progress, clearing account/manual/chat progress and chat cost with unavailable monthly data)."
 }
 finally {
     [CompactLayoutAssemblyResolver]::Detach()

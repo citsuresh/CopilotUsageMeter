@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CopilotUsageMeter.Client;
 using CopilotUsageMeter.Contracts;
 using CopilotUsageMeter.Panel.Core;
@@ -77,12 +78,21 @@ namespace CopilotUsageMeter.Panel.Vsix
         private bool activeChatKnown;
         private double? visualStudioSessionCost;
         private double[]? visualStudioResponseCosts;
+        private bool visualStudioResponseInProgress;
+        private double? visualStudioCostBeforeResponse;
+        private readonly DispatcherTimer pendingBarTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        private Button? pendingBarButton;
+        private System.Windows.Shapes.Shape? pendingBoltIcon;
+        private double? pendingBarHeight;
+        private double pendingBarTargetHeight;
+        private double pendingPulseSeconds;
         private string? placementNote;
         private bool confirmingLogOut;
         private string signature = "";
         // Natural width of the row without bars (and of the trailing label), re-measured only when the row's content changes, not on every resize.
         private string naturalKey = "";
-        private double naturalWidth, trailingWidth;
+        private double naturalWidth, compactNaturalWidth, trailingWidth;
+        private bool compactLiveChartRow;
         private DateTime closedAt = DateTime.MinValue;
         private Button? cancelButton;
         private bool busy;
@@ -97,6 +107,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             this.send = send;
             this.priorityCommands = priorityCommands;
             this.reportFault = reportFault;
+            pendingBarTimer.Tick += PendingBarTimerTick;
             Name = "CopilotUsageMeterPanel";
             SetResourceReference(BackgroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowBackgroundBrushKey);
             SetResourceReference(ForegroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
@@ -159,6 +170,8 @@ namespace CopilotUsageMeter.Panel.Vsix
                 ThreadHelper.ThrowIfNotOnUIThread();
                 popup.IsOpen = false;
                 UnregisterEscapeTarget();
+                pendingBarTimer.Stop();
+                pendingBarButton = null;
                 Microsoft.VisualStudio.PlatformUI.VSColorTheme.ThemeChanged -= ThemeChanged;
                 SystemParameters.StaticPropertyChanged -= SystemThemeChanged;
             };
@@ -201,13 +214,16 @@ namespace CopilotUsageMeter.Panel.Vsix
             Rebuild(force: true);
         }
 
-        public void SetSessionCost(double? credits, bool activeChatKnown, double[]? responseCosts = null)
+        public void SetSessionCost(double? credits, bool activeChatKnown, double[]? responseCosts = null, bool responseInProgress = false)
         {
             sessionCostPrototype = true;
             visualStudioSessionCost = credits;
             visualStudioResponseCosts = responseCosts;
+            visualStudioResponseInProgress = responseInProgress;
             this.activeChatKnown = activeChatKnown;
         }
+
+        public void SetPendingBaseline(double? sessionCostBeforeResponse) => visualStudioCostBeforeResponse = sessionCostBeforeResponse;
 
         public void Update(UsageSnapshot? snapshot, bool connected, string connectionStatus, string? placementNote, bool busy = false)
         {
@@ -216,7 +232,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             this.placementNote = placementNote;
             mismatch = !connected && connectionStatus == PipeUsageClient.VersionMismatchStatus;
             display = UsageDisplay.Create(snapshot, connected, DateTimeOffset.UtcNow, versionMismatch: mismatch);
-            if (sessionCostPrototype) display.ApplySessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts);
+            if (sessionCostPrototype) display.ApplySessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts, visualStudioResponseInProgress, visualStudioCostBeforeResponse);
             Rebuild(force: false);
         }
 
@@ -227,7 +243,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             var tier = CurrentTier();
             MeasureNatural(tier);
             var barCount = BarCountForTier(tier);
-            var next = Signature(tier, barCount) + "|" + BarSlot(tier, barCount);
+            var next = Signature(tier, barCount) + "|" + BarSlot(tier, barCount) + "|" + compactLiveChartRow;
             if (!force && next == signature) return;
             signature = next;
             Opacity = 1;
@@ -237,8 +253,9 @@ namespace CopilotUsageMeter.Panel.Vsix
             rowProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(this, display.AccessibleSummary);
             menu.IsEnabled = connected;
-            BuildRow(tier, barCount);
+            BuildRow(tier, barCount, compactLiveChartRow);
             if (popup.IsOpen) BuildPopup();
+            UpdatePendingBarAnimation();
         }
 
         private ProblemSeverity? RowSeverity() =>
@@ -258,29 +275,41 @@ namespace CopilotUsageMeter.Panel.Vsix
             tier, barCount, connected, mismatch, busy, display.Level, display.IsStale, display.IsPaused, display.HasChat, display.Severity, display.ProblemTooltip,
             display.UsedFraction?.ToString("0.###"), display.PaceFraction?.ToString("0.###"), display.GitHubHeadline, display.GitHubCompactHeadline, display.GitHubCostText, display.PercentText,
             display.PaceText, display.ScheduleText, display.StateNote, display.LocalTotalText, display.LocalEstimatedCostText, display.LocalNote, display.ChatText, display.CurrentChatCostText,
-            display.SessionCostText, display.SessionCostNote,
+            display.SessionCostText, display.SessionCostNote, display.HasLiveResponseBars, display.HasInProgressResponse,
+            display.InProgressResponseCredits?.ToString("0.###"),
             display.BarsSummary, display.LastText, placementNote, confirmingLogOut, popup.IsOpen,
             string.Join(",", display.Segments.Select(s => s.Text + s.EstimatedCostText)), string.Join(",", display.Bars.Select(b => b.Tooltip + b.Fraction.ToString("0.##")))
         });
 
         private int BarCountForTier(Tier tier)
         {
-            if (tier == Tier.Narrow || !display.HasChat) return 0;
-            return UsageDisplay.BarCountFor(BarSpace(tier), display.Bars.Length);
+            if (!display.HasChat || (tier == Tier.Narrow && !display.HasLiveResponseBars)) return 0;
+            return UsageDisplay.BarCountFor(BarSpace(tier), display.Bars.Length, allowFewerThanMinimum: display.HasLiveResponseBars);
         }
 
         // Measures the row as it would look without bars, so the strip gets exactly the room left over rather than an estimate.
         private void MeasureNatural(Tier tier)
         {
             var key = Signature(tier, 0);
-            if (key == naturalKey) return;
-            BuildRow(tier, 0);
-            content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            naturalWidth = content.DesiredSize.Width;
-            var trailing = Label(display.LastText, muted: true);
-            trailing.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            trailingWidth = trailing.DesiredSize.Width;
-            naturalKey = key;
+            if (key != naturalKey)
+            {
+                BuildRow(tier, 0);
+                content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                naturalWidth = content.DesiredSize.Width;
+                var trailing = LastLabel();
+                trailing.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                trailingWidth = trailing.DesiredSize.Width;
+                if (display.HasLiveResponseBars)
+                {
+                    BuildRow(tier, 0, compactLiveChart: true);
+                    content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    compactNaturalWidth = content.DesiredSize.Width;
+                }
+                else compactNaturalWidth = naturalWidth;
+                naturalKey = key;
+            }
+            var fullSpace = ContentWidth() - naturalWidth - StripMargins - StripSlack - (tier == Tier.Wide || display.HasInProgressResponse ? trailingWidth : 0);
+            compactLiveChartRow = display.HasLiveResponseBars && fullSpace < UsageDisplay.BarSlotWidth;
         }
 
         // The content column is the star column between the chevron and the menu button; the fallback only applies before the first layout.
@@ -290,13 +319,20 @@ namespace CopilotUsageMeter.Panel.Vsix
             return width > 0 ? width : Math.Max(0, ActualWidth - 100);
         }
 
-        private double BarSpace(Tier tier) =>
-            ContentWidth() - naturalWidth - StripMargins - StripSlack - (tier == Tier.Wide ? trailingWidth : 0);
+        private double BarSpace(Tier tier)
+        {
+            var margins = compactLiveChartRow ? 6 : StripMargins;
+            var slack = compactLiveChartRow ? 2 : StripSlack;
+            var measuredWidth = compactLiveChartRow ? compactNaturalWidth : naturalWidth;
+            return ContentWidth() - measuredWidth - margins - slack - (tier == Tier.Wide && !compactLiveChartRow || display.HasInProgressResponse ? trailingWidth : 0);
+        }
 
         private double BarSlot(Tier tier, int barCount) => barCount == 0 ? UsageDisplay.BarSlotWidth : UsageDisplay.BarSlotFor(BarSpace(tier), barCount);
 
-        private void BuildRow(Tier tier, int barCount)
+        private void BuildRow(Tier tier, int barCount, bool compactLiveChart = false)
         {
+            pendingBarButton = null;
+            pendingBoltIcon = null;
             content.Children.Clear();
             content.ColumnDefinitions.Clear();
             var level = display.Level;
@@ -309,7 +345,9 @@ namespace CopilotUsageMeter.Panel.Vsix
             else
             {
                 var meter = Meter(display, 0, 8);
-                meter.MinWidth = tier == Tier.Wide ? 80 : tier == Tier.Medium ? 70 : 60;
+                meter.MinWidth = display.HasLiveResponseBars
+                    ? (tier == Tier.Wide ? 52 : tier == Tier.Medium ? 44 : 36)
+                    : tier == Tier.Wide ? 80 : tier == Tier.Medium ? 70 : 60;
                 meter.Margin = new Thickness(0, 0, 4, 0);
                 AddRowItem(meter, stretch: true);
                 AddRowItem(RefreshButton(11, 3, new Thickness(0, 0, RowGap, 0)));
@@ -340,7 +378,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                 headline.ToolTip = display.GitHubSummary
                     + (display.GitHubCostText != "unavailable" ? "\n" + display.GitHubCostNote + " " + display.GitHubCostText : "")
                     + (display.StateNote.Length > 0 ? " · " + display.StateNote : "");
-                AddRowItem(headline);
+                if (!(compactLiveChart && tier == Tier.Narrow)) AddRowItem(headline);
             }
             var rowSeverity = RowSeverity();
             var showPaused = connected && display.IsPaused;
@@ -359,7 +397,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             if (tier == Tier.Wide)
             {
                 var pill = Pill(display, 0, 8);
-                pill.MinWidth = 80;
+                pill.MinWidth = display.HasLiveResponseBars ? 28 : 40;
                 pill.Margin = new Thickness(RowGap * 2, 0, 6, 0);
                 AddRowItem(pill, stretch: true);
                 var localLabel = Label(display.LocalAvailable
@@ -370,7 +408,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                     : display.LocalNote;
                 AddRowItem(localLabel);
             }
-            else if (display.HasChat)
+            else if (display.HasChat && !compactLiveChart)
             {
                 AddRowItem(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Red, Margin = new Thickness(RowGap * 2, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
                 AddRowItem(Label(display.ChatText));
@@ -378,21 +416,57 @@ namespace CopilotUsageMeter.Panel.Vsix
             if (barCount > 0)
             {
                 var visible = display.Bars.Skip(display.Bars.Length - barCount).ToArray();
-                var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 26, Margin = new Thickness(RowGap * 2, 0, 6, 0) };
+                var stripMargin = compactLiveChart ? new Thickness(4, 0, 2, 0) : new Thickness(RowGap * 2, 0, 6, 0);
+                var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 26, Margin = stripMargin };
                 // A half-pixel gap when slots are tight, 1 px otherwise.
                 var slot = BarSlot(tier, barCount);
                 var gap = slot <= 8 ? 0.5 : 1;
-                for (var index = 0; index < visible.Length; index++) strip.Children.Add(BarButton(visible[index], index, visible.Length, slot - gap, 24, gap));
+                for (var index = 0; index < visible.Length; index++)
+                {
+                    var bar = visible[index];
+                    var button = BarButton(bar, index, visible.Length, slot - gap, 24, gap);
+                    if (bar.IsInProgress)
+                    {
+                        pendingBarButton = button;
+                        pendingBarTargetHeight = UsageDisplay.BarHeightFor(bar.Fraction, 24, 4);
+                        if (!pendingBarHeight.HasValue) pendingBarHeight = 4;
+                        button.Height = SystemParameters.ClientAreaAnimation ? pendingBarHeight.Value : pendingBarTargetHeight;
+                    }
+                    strip.Children.Add(button);
+                }
                 AddRowItem(strip);
-                if (tier == Tier.Wide) AddRowItem(Label(display.LastText, muted: true));
+                if (tier == Tier.Wide && !compactLiveChart || display.HasInProgressResponse) AddRowItem(LastLabel());
             }
-            if (tier == Tier.Wide && display.HasChat) AddRowItem(Label(display.ChatText, margin: new Thickness(RowGap * 2, 0, 0, 0)));
+            if (tier == Tier.Wide && display.HasChat && !compactLiveChart) AddRowItem(Label(display.ChatText, margin: new Thickness(RowGap * 2, 0, 0, 0)));
+        }
+
+        // A pending response shows a blue lightning bolt before the live value; the bolt pulses with the bar, the number stays steady.
+        private FrameworkElement LastLabel()
+        {
+            if (!display.HasInProgressResponse) return Label(display.LastText, muted: true);
+            var bolt = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 6,0 L 0,7.5 L 4,7.5 L 2.5,13 L 9,5 L 5,5 Z"),
+                Fill = Blue, Width = 9, Height = 13, Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetName(bolt, "Current response, in progress");
+            bolt.ToolTip = "Current response, in progress";
+            pendingBoltIcon = bolt;
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            panel.Children.Add(bolt);
+            panel.Children.Add(Label(display.LastText, foreground: Blue));
+            return panel;
         }
 
         private void AddRowItem(FrameworkElement item, bool stretch = false)
         {
             Grid.SetColumn(item, content.ColumnDefinitions.Count);
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = stretch ? new GridLength(1, GridUnitType.Star) : GridLength.Auto,
+                MinWidth = stretch ? item.MinWidth + item.Margin.Left + item.Margin.Right : 0
+            });
             content.Children.Add(item);
         }
 
@@ -793,11 +867,12 @@ namespace CopilotUsageMeter.Panel.Vsix
 
         private static Button BarButton(DisplayBar bar, int index, int count, double width, double maxHeight, double gap = 2)
         {
+            var restingFill = bar.IsInProgress ? Blue : Red;
             var button = new Button
             {
                 Width = width, Height = UsageDisplay.BarHeightFor(bar.Fraction, maxHeight, 4), Margin = new Thickness(gap / 2, 0, gap / 2, 0), Padding = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Bottom, Background = Red, BorderThickness = new Thickness(0), BorderBrush = Brushes.Transparent,
-                Opacity = UsageTheme.Opacity(bar.IsNewest ? 1 : 0.5 + 0.35 * (count > 1 ? (double)index / (count - 1) : 1)),
+                VerticalAlignment = VerticalAlignment.Bottom, Background = restingFill, BorderThickness = new Thickness(0), BorderBrush = Brushes.Transparent,
+                Opacity = bar.IsInProgress ? 1 : UsageTheme.Opacity(bar.IsNewest ? 1 : 0.5 + 0.35 * (count > 1 ? (double)index / (count - 1) : 1)),
                 Template = FlatTemplate(hover: false, cornerRadius: 2)
             };
             AutomationProperties.SetName(button, bar.Tooltip);
@@ -807,10 +882,47 @@ namespace CopilotUsageMeter.Panel.Vsix
             var restingOpacity = button.Opacity;
             // Hover darkens the fill at full opacity instead of adding an outline, so the bar keeps its size; the outline is for keyboard focus only.
             button.MouseEnter += (_, _) => { button.Opacity = 1; button.Background = UsageTheme.Fill(BarHover); };
-            button.MouseLeave += (_, _) => { button.Opacity = restingOpacity; button.Background = Red; };
+            button.MouseLeave += (_, _) => { button.Opacity = restingOpacity; button.Background = restingFill; };
             button.GotKeyboardFocus += (_, _) => tooltip.IsOpen = true;
             button.LostKeyboardFocus += (_, _) => tooltip.IsOpen = false;
             return button;
+        }
+
+        private void UpdatePendingBarAnimation()
+        {
+            if (pendingBarButton == null || !display.HasInProgressResponse)
+            {
+                pendingBarTimer.Stop();
+                pendingBarHeight = null;
+                pendingPulseSeconds = 0;
+                return;
+            }
+            if (!IsLoaded || display.IsPaused || !SystemParameters.ClientAreaAnimation)
+            {
+                pendingBarTimer.Stop();
+                pendingBarButton.Height = pendingBarTargetHeight;
+                pendingBarButton.Opacity = 1;
+                if (pendingBoltIcon != null) pendingBoltIcon.Opacity = 1;
+                return;
+            }
+            pendingBarTimer.Start();
+        }
+
+        private void PendingBarTimerTick(object? sender, EventArgs args)
+        {
+            if (!IsLoaded || display.IsPaused || pendingBarButton == null)
+            {
+                pendingBarTimer.Stop();
+                return;
+            }
+            var current = pendingBarHeight ?? 4;
+            current += (pendingBarTargetHeight - current) * 0.25;
+            if (Math.Abs(pendingBarTargetHeight - current) < 0.15) current = pendingBarTargetHeight;
+            pendingBarHeight = current;
+            pendingPulseSeconds += pendingBarTimer.Interval.TotalSeconds;
+            pendingBarButton.Height = current;
+            pendingBarButton.Opacity = 0.72 + 0.28 * (0.5 + 0.5 * Math.Sin(2 * Math.PI * pendingPulseSeconds));
+            if (pendingBoltIcon != null) pendingBoltIcon.Opacity = pendingBarButton.Opacity;
         }
 
         private Button ToolButton(string glyph, string name, Action click)

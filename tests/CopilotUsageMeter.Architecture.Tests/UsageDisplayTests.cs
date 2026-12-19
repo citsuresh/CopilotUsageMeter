@@ -165,6 +165,71 @@ public sealed class UsageDisplayTests
     }
 
     [Fact]
+    public void FirstLiveResponseShowsAnInProgressBarAndKeepsItsCompletedBarVisible()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.CurrentChat.Status = "not_found";
+        snapshot.Local.CurrentChat.TotalCredits = null;
+        snapshot.Local.CurrentChat.Turns = Array.Empty<CurrentChatTurnUsage>();
+        var display = Create(snapshot);
+
+        display.ApplySessionCost(0.75d, activeChatKnown: true, Array.Empty<double>(), responseInProgress: true);
+
+        var pending = Assert.Single(display.Bars);
+        Assert.True(pending.IsInProgress);
+        Assert.Contains("Response 1 (in progress)", pending.Tooltip);
+        Assert.Equal("CURRENT RESPONSE", display.BarsCaption);
+        Assert.Equal("0.8", display.LastText);
+        Assert.Contains("response in progress 0.8 credits", display.AccessibleSummary);
+        Assert.Equal(1, UsageDisplay.BarCountFor(12, display.Bars.Length, allowFewerThanMinimum: true));
+
+        display.ApplySessionCost(1.25d, activeChatKnown: true, new[] { 1.25d });
+
+        var completed = Assert.Single(display.Bars);
+        Assert.False(completed.IsInProgress);
+        Assert.StartsWith("Response 1:", completed.Tooltip);
+        Assert.Equal("LAST 1 RESPONSE", display.BarsCaption);
+        Assert.Equal("last 1.3", display.LastText);
+        Assert.Equal(1, UsageDisplay.BarCountFor(12, display.Bars.Length, allowFewerThanMinimum: true));
+    }
+
+    [Fact]
+    public void InProgressBarUsesOnlyTheLiveSessionDeltaAndRequiresAPendingResponse()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.CurrentChat.Status = "not_found";
+        snapshot.Local.CurrentChat.TotalCredits = null;
+        var display = Create(snapshot);
+
+        display.ApplySessionCost(14.25d, activeChatKnown: true, new[] { 5.5d, 6.25d }, responseInProgress: true);
+
+        Assert.Equal(3, display.Bars.Length);
+        Assert.False(display.Bars[0].IsInProgress);
+        Assert.True(display.Bars[^1].IsInProgress);
+        Assert.Contains("Response 3 (in progress): 2.5 credits", display.Bars[^1].Tooltip);
+        Assert.Equal("2.5", display.LastText);
+
+        display.ApplySessionCost(14.25d, activeChatKnown: true, new[] { 5.5d, 6.25d });
+
+        Assert.DoesNotContain(display.Bars, bar => bar.IsInProgress);
+    }
+
+    [Fact]
+    public void InProgressBarCountsOnlyCostAddedSinceTheResponseStartedEvenWhenFootersMissSomeCost()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.CurrentChat.Status = "not_found";
+        snapshot.Local.CurrentChat.TotalCredits = null;
+        var display = Create(snapshot);
+
+        // Completed footers sum to 12.0, but the session cost was already 13.1 before this reply began.
+        display.ApplySessionCost(13.6d, activeChatKnown: true, new[] { 5.5d, 6.5d }, responseInProgress: true, sessionCostBeforeResponse: 13.1d);
+
+        Assert.True(display.Bars[^1].IsInProgress);
+        Assert.Equal("0.5", display.LastText);
+    }
+
+    [Fact]
     public void LiveResponsesNeverBecomeTheWholeChatTotalAndAreCappedToTheNewest()
     {
         var display = Create(Snapshot());
@@ -483,6 +548,13 @@ public sealed class UsageDisplayTests
     [InlineData(200, 3, 0)]
     public void BarCountShowsAsManyAsFitAndHidesBelowFour(double width, int available, int expected) =>
         Assert.Equal(expected, UsageDisplay.BarCountFor(width, available));
+
+    [Theory]
+    [InlineData(12, 1, 1)]
+    [InlineData(5, 1, 0)]
+    [InlineData(24, 3, 3)]
+    public void LiveBarCountShowsAnyBarsThatFit(double width, int available, int expected) =>
+        Assert.Equal(expected, UsageDisplay.BarCountFor(width, available, allowFewerThanMinimum: true));
 
     [Theory]
     [InlineData(true, false, false, true, false, false)]

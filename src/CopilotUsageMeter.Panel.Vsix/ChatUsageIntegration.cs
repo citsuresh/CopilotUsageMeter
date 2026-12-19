@@ -55,6 +55,8 @@ namespace CopilotUsageMeter.Panel.Vsix
         private object? sessionCostSource;
         private double? visualStudioSessionCost;
         private double[]? visualStudioResponseCosts;
+        private bool visualStudioResponseInProgress;
+        private double? visualStudioCostBeforeResponse;
         private string? sessionCostDiagnostic;
 
         public ChatUsageIntegration(IServiceProvider services, IVsStatusbar statusBar, JoinableTaskFactory tasks)
@@ -339,6 +341,8 @@ namespace CopilotUsageMeter.Panel.Vsix
             sessionCostSource = null;
             visualStudioSessionCost = null;
             visualStudioResponseCosts = null;
+            visualStudioResponseInProgress = false;
+            visualStudioCostBeforeResponse = null;
         }
 
         private void SessionCostChanged(object? sender, PropertyChangedEventArgs args)
@@ -366,13 +370,14 @@ namespace CopilotUsageMeter.Panel.Vsix
             {
                 object? source = null;
                 double[]? responses = null;
+                var responseInProgress = false;
                 var depth = 0;
                 for (DependencyObject? current = anchor; current != null && depth < 32; current = VisualTreeHelper.GetParent(current), depth++)
                 {
                     if (current is FrameworkElement framework)
                     {
                         source = ActiveChatIdentity.ReadSessionCostSource(framework.DataContext, activeId);
-                        responses = ActiveChatIdentity.ReadResponseCosts(framework.DataContext, activeId);
+                        responses = ActiveChatIdentity.ReadResponseCosts(framework.DataContext, activeId, out responseInProgress);
                     }
                     if (source != null || responses != null) break;
                 }
@@ -384,6 +389,8 @@ namespace CopilotUsageMeter.Panel.Vsix
                 }
                 visualStudioSessionCost = ActiveChatIdentity.ReadSessionCost(source);
                 visualStudioResponseCosts = responses;
+                visualStudioResponseInProgress = responseInProgress;
+                if (!responseInProgress && visualStudioSessionCost.HasValue) visualStudioCostBeforeResponse = visualStudioSessionCost;
                 TraceSessionCost(source == null ? "source_unavailable" : visualStudioSessionCost.HasValue ? "value_available" : "value_unavailable");
             }
             catch (Exception exception) when (exception is TargetInvocationException || exception is AmbiguousMatchException
@@ -407,7 +414,8 @@ namespace CopilotUsageMeter.Panel.Vsix
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             var activeChatKnown = UpdateSessionCost();
-            view.SetSessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts);
+            view.SetPendingBaseline(visualStudioCostBeforeResponse);
+            view.SetSessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts, visualStudioResponseInProgress);
             var connected = client.Status == "Connected" || client.Status == "Paused";
             var notes = new List<string>();
             if (placement.StartsWith("Degraded", StringComparison.Ordinal)) notes.Add("The usage row is shown in a fallback position because the Copilot Chat layout was not recognised.");

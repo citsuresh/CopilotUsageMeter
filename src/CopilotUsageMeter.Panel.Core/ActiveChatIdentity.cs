@@ -40,8 +40,12 @@ namespace CopilotUsageMeter.Panel.Core
 
         // Numeric per-response costs of the selected chat, oldest first, from the response footers Visual Studio shows;
         // completed footers only. Null when the chat or its log cannot be identified; never reads message text.
-        public static double[]? ReadResponseCosts(object? context, string? selectedId)
+        public static double[]? ReadResponseCosts(object? context, string? selectedId) =>
+            ReadResponseCosts(context, selectedId, out _);
+
+        public static double[]? ReadResponseCosts(object? context, string? selectedId, out bool responseInProgress)
         {
+            responseInProgress = false;
             if (context?.GetType().Name != "HarnessSessionViewModel"
                 || !Guid.TryParseExact(selectedId, "D", out var selected)
                 || !string.Equals(Read(context), selected.ToString("D"), StringComparison.Ordinal)) return null;
@@ -50,7 +54,13 @@ namespace CopilotUsageMeter.Panel.Core
             var seen = 0;
             foreach (var entry in entries)
             {
-                if (++seen > MaximumResponseEntries) return null;
+                if (++seen > MaximumResponseEntries)
+                {
+                    responseInProgress = false;
+                    return null;
+                }
+                if (entry?.GetType().Name == "ChatResponseFooterContentViewModel"
+                    && ReadMember(entry, "isPending") is bool pending && pending) responseInProgress = true;
                 var cost = ReadResponseCost(entry);
                 if (cost.HasValue) costs.Add(cost.Value);
             }
