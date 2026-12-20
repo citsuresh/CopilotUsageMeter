@@ -86,6 +86,16 @@ namespace CopilotUsageMeter.Panel.Vsix
         private double? pendingBarHeight;
         private double pendingBarTargetHeight;
         private double pendingPulseSeconds;
+        private readonly DispatcherTimer sessionCostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        private readonly Random jitterRandom = new Random();
+        private static readonly Brush BoltFlash = Solid(0x9C, 0xD4, 0xFF);
+        private const double BoltJitterSeconds = 0.4;
+        private TextBlock? sessionCostLabel;
+        private TranslateTransform? boltTranslate;
+        private RotateTransform? boltRotate;
+        private decimal? shownSessionCredits;
+        private decimal sessionCostFrom, sessionCostTo;
+        private double sessionCostElapsed, sessionCostDuration, boltJitterRemaining;
         private string? placementNote;
         private bool confirmingLogOut;
         private string signature = "";
@@ -108,6 +118,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             this.priorityCommands = priorityCommands;
             this.reportFault = reportFault;
             pendingBarTimer.Tick += PendingBarTimerTick;
+            sessionCostTimer.Tick += SessionCostTimerTick;
             Name = "CopilotUsageMeterPanel";
             SetResourceReference(BackgroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowBackgroundBrushKey);
             SetResourceReference(ForegroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
@@ -171,6 +182,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                 popup.IsOpen = false;
                 UnregisterEscapeTarget();
                 pendingBarTimer.Stop();
+                StopSessionCostAnimation();
                 pendingBarButton = null;
                 Microsoft.VisualStudio.PlatformUI.VSColorTheme.ThemeChanged -= ThemeChanged;
                 SystemParameters.StaticPropertyChanged -= SystemThemeChanged;
@@ -233,6 +245,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             mismatch = !connected && connectionStatus == PipeUsageClient.VersionMismatchStatus;
             display = UsageDisplay.Create(snapshot, connected, DateTimeOffset.UtcNow, versionMismatch: mismatch);
             if (sessionCostPrototype) display.ApplySessionCost(visualStudioSessionCost, activeChatKnown, visualStudioResponseCosts, visualStudioResponseInProgress, visualStudioCostBeforeResponse);
+            TrackSessionCost();
             Rebuild(force: false);
         }
 
@@ -333,6 +346,9 @@ namespace CopilotUsageMeter.Panel.Vsix
         {
             pendingBarButton = null;
             pendingBoltIcon = null;
+            boltTranslate = null;
+            boltRotate = null;
+            sessionCostLabel = null;
             content.Children.Clear();
             content.ColumnDefinitions.Clear();
             var level = display.Level;
@@ -411,7 +427,7 @@ namespace CopilotUsageMeter.Panel.Vsix
             else if (display.HasChat && !compactLiveChart)
             {
                 AddRowItem(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Red, Margin = new Thickness(RowGap * 2, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-                AddRowItem(Label(display.ChatText));
+                AddRowItem(ChatLabel());
             }
             if (barCount > 0)
             {
@@ -437,7 +453,7 @@ namespace CopilotUsageMeter.Panel.Vsix
                 AddRowItem(strip);
                 if (tier == Tier.Wide && !compactLiveChart || display.HasInProgressResponse) AddRowItem(LastLabel());
             }
-            if (tier == Tier.Wide && display.HasChat && !compactLiveChart) AddRowItem(Label(display.ChatText, margin: new Thickness(RowGap * 2, 0, 0, 0)));
+            if (tier == Tier.Wide && display.HasChat && !compactLiveChart) AddRowItem(ChatLabel(new Thickness(RowGap * 2, 0, 0, 0)));
         }
 
         // A pending response shows a blue lightning bolt before the live value; the bolt pulses with the bar, the number stays steady.
@@ -453,6 +469,13 @@ namespace CopilotUsageMeter.Panel.Vsix
             AutomationProperties.SetName(bolt, "Current response, in progress");
             bolt.ToolTip = "Current response, in progress";
             pendingBoltIcon = bolt;
+            boltTranslate = new TranslateTransform();
+            boltRotate = new RotateTransform();
+            var jitter = new TransformGroup();
+            jitter.Children.Add(boltRotate);
+            jitter.Children.Add(boltTranslate);
+            bolt.RenderTransformOrigin = new Point(0.5, 0.5);
+            bolt.RenderTransform = jitter;
             var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             panel.Children.Add(bolt);
             panel.Children.Add(Label(display.LastText, foreground: Blue));
@@ -886,6 +909,93 @@ namespace CopilotUsageMeter.Panel.Vsix
             button.GotKeyboardFocus += (_, _) => tooltip.IsOpen = true;
             button.LostKeyboardFocus += (_, _) => tooltip.IsOpen = false;
             return button;
+        }
+
+        // The session cost counts up to a new higher value (ease-out, 0.1 steps) while the pending bolt jitters like a spark.
+        // Lower values, the first value, paused rows and disabled Windows animations snap straight to the real figure.
+        private void TrackSessionCost()
+        {
+            var target = display.LiveSessionCredits;
+            if (!target.HasValue)
+            {
+                StopSessionCostAnimation();
+                shownSessionCredits = null;
+                return;
+            }
+            var animate = IsLoaded && !display.IsPaused && SystemParameters.ClientAreaAnimation;
+            if (!shownSessionCredits.HasValue || !animate || target.Value < sessionCostTo)
+            {
+                StopSessionCostAnimation();
+                shownSessionCredits = sessionCostTo = target.Value;
+                return;
+            }
+            if (target.Value == sessionCostTo) return;
+            sessionCostFrom = shownSessionCredits.Value;
+            sessionCostTo = target.Value;
+            sessionCostElapsed = 0;
+            sessionCostDuration = target.Value - sessionCostFrom < 0.3m ? 0.3 : 0.6;
+            boltJitterRemaining = BoltJitterSeconds;
+            sessionCostTimer.Start();
+        }
+
+        private void StopSessionCostAnimation()
+        {
+            sessionCostTimer.Stop();
+            boltJitterRemaining = 0;
+            ApplyBoltJitter(0);
+        }
+
+        private void SessionCostTimerTick(object? sender, EventArgs args)
+        {
+            var step = sessionCostTimer.Interval.TotalSeconds;
+            if (!IsLoaded || display.IsPaused)
+            {
+                StopSessionCostAnimation();
+                shownSessionCredits = sessionCostTo;
+                UpdateSessionCostLabel();
+                return;
+            }
+            if (shownSessionCredits != sessionCostTo)
+            {
+                sessionCostElapsed += step;
+                var progress = Math.Min(1, sessionCostElapsed / sessionCostDuration);
+                var eased = 1 - Math.Pow(1 - progress, 3);
+                shownSessionCredits = progress >= 1 ? sessionCostTo : Math.Round(sessionCostFrom + (sessionCostTo - sessionCostFrom) * (decimal)eased, 1);
+                UpdateSessionCostLabel();
+            }
+            if (boltJitterRemaining > 0)
+            {
+                boltJitterRemaining = Math.Max(0, boltJitterRemaining - step);
+                ApplyBoltJitter(boltJitterRemaining / BoltJitterSeconds);
+            }
+            if (shownSessionCredits == sessionCostTo && boltJitterRemaining <= 0) StopSessionCostAnimation();
+        }
+
+        private void UpdateSessionCostLabel()
+        {
+            if (sessionCostLabel != null && shownSessionCredits.HasValue) sessionCostLabel.Text = "Session cost " + UsageDisplay.Credits(shownSessionCredits);
+        }
+
+        // Strength 1 is the start of the jitter and 0 is at rest; a small random offset and tilt every tick reads as crackling.
+        private void ApplyBoltJitter(double strength)
+        {
+            if (boltTranslate == null || boltRotate == null || pendingBoltIcon == null) return;
+            boltTranslate.X = strength <= 0 ? 0 : (jitterRandom.NextDouble() * 2 - 1) * 1.3 * strength;
+            boltTranslate.Y = strength <= 0 ? 0 : (jitterRandom.NextDouble() * 2 - 1) * 1.0 * strength;
+            boltRotate.Angle = strength <= 0 ? 0 : (jitterRandom.NextDouble() * 2 - 1) * 10 * strength;
+            pendingBoltIcon.Fill = strength > 0 ? BoltFlash : Blue;
+        }
+
+        // Reserves the width of the final text so the row does not shift while the figure counts up.
+        private TextBlock ChatLabel(Thickness? margin = null)
+        {
+            var label = Label(display.ChatText, margin: margin);
+            if (!display.LiveSessionCredits.HasValue || !shownSessionCredits.HasValue) return label;
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            label.MinWidth = label.DesiredSize.Width - label.Margin.Left - label.Margin.Right;
+            sessionCostLabel = label;
+            UpdateSessionCostLabel();
+            return label;
         }
 
         private void UpdatePendingBarAnimation()

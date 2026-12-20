@@ -130,6 +130,8 @@ namespace CopilotUsageMeter.Panel.Core
         public string SessionCostCompactText { get; private set; } = "";
         public string SessionCostNote { get; private set; } = "";
         public bool HasSessionCost { get; private set; }
+        // The live Visual Studio total behind a "Session cost N" chat label; null when the label shows another source.
+        public decimal? LiveSessionCredits { get; private set; }
         private decimal? recordedChatCredits;
         public string BarsCaption { get; private set; } = "";
         public string BarsSummary { get; private set; } = "";
@@ -154,6 +156,7 @@ namespace CopilotUsageMeter.Panel.Core
             IReadOnlyList<double>? liveResponseCosts = null, bool responseInProgress = false, double? sessionCostBeforeResponse = null)
         {
             HasSessionCost = false;
+            LiveSessionCredits = null;
             HasLiveResponseBars = false;
             HasInProgressResponse = false;
             InProgressResponseCredits = null;
@@ -214,6 +217,7 @@ namespace CopilotUsageMeter.Panel.Core
                     BarsCaption = BarsSummary = LastText = "";
                 }
                 ChatText = "Session cost " + Credits(liveTotal);
+                LiveSessionCredits = liveTotal;
                 CurrentChatCostText = EstimatedCostText(liveTotal);
             }
             else if (responses.Length > 0)

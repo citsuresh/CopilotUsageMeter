@@ -353,6 +353,11 @@ The user approved promoting live session cost beyond Exp. The EnableLiveSessionC
 - Decision: the pending value is the live session cost minus the cost recorded before the reply began (falling back to the footer sum if no baseline was seen). The label is a filled blue bolt plus value shown in every tier while pending; meter and Local pill minimum widths shrink while live bars exist, and stretch columns honour their item's minimum width.
 - Why: about 1.1 credits of session cost has no response footer, so the footer-based value began at 1.1 and ended at 0.2. User verified the final look in Exp. Limits: a first observation mid-reply has no baseline; 829 tests and 209 layout checks pass.
 
+### 2026-12-20 - Session cost count-up and bolt jitter
+
+- Decision: when the live session cost rises, the compact row's "Session cost N" counts up from the shown value in 0.1 steps (ease-out, 0.6 s, or 0.3 s for rises under 0.3) and the pending bolt jitters for 0.4 s (about ±1 px, ±10°, light-blue flash, decaying). Lower values, the first value, paused rows and disabled Windows animations snap to the real figure; the label reserves its final width; tooltips and the popup show the real value. The user chose the jitter over a scale-up pop and verified the look in Exp.
+- Limits: the bolt exists only while a reply is pending, so the jitter does not play otherwise. 830 tests and 209 layout checks pass; the layout checks cover final values, not the animation.
+
 ### Verification update (2026-12-19)
 
 Corrected 0.1.32 was installed into Exp; the installer confirmed the identity version and all six packaged assemblies matched the build. New Exp PID 40216 launched. Live pulse, growth and completion handoff remain unverified; main remains on 0.1.31.

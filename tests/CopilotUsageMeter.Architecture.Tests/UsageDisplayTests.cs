@@ -215,6 +215,20 @@ public sealed class UsageDisplayTests
     }
 
     [Fact]
+    public void LiveSessionCreditsIsSetOnlyWhenTheChatLabelShowsTheLiveTotal()
+    {
+        var snapshot = Snapshot();
+        snapshot.Local.CurrentChat.Status = "not_found";
+        snapshot.Local.CurrentChat.TotalCredits = null;
+        var display = Create(snapshot);
+        display.ApplySessionCost(7.5d, activeChatKnown: true, new[] { 7.5d });
+        Assert.Equal(7.5m, display.LiveSessionCredits);
+
+        display.ApplySessionCost(null, activeChatKnown: true, new[] { 3d });
+        Assert.Null(display.LiveSessionCredits);
+    }
+
+    [Fact]
     public void InProgressBarCountsOnlyCostAddedSinceTheResponseStartedEvenWhenFootersMissSomeCost()
     {
         var snapshot = Snapshot();
