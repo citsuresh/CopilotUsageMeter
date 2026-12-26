@@ -366,3 +366,9 @@ Corrected 0.1.32 was installed into Exp; the installer confirmed the identity ve
 
 - Decision: the submodule pin moved from 148a0e9 to 891b13a (VERSION 4, adds chats that exist only in session-state folders, plus compaction and unattributed usage beside totals) and the CLI was republished into tools\chathistory. No adapter change: unknown fields are ignored, the reader uses the tool's total (not a sum of rows), and the tool sets truncated when a log is read only partly, which the reader already treats as capped.
 - Why: newer Visual Studio builds leave chats out of session-store.db, so the old CLI could not see them. Limits: compaction is now inside date-ranged totals while unattributed usage is not shown; 830 tests passed; live display of folder-only chats not yet confirmed by the user.
+
+### 2026-12-27 - Tray's bundled CLI must be rebuilt after every CLI republish
+
+- Decision: after any `Publish-ChatHistoryCli.ps1` run or toolkit pin bump, rebuild and restart the tray (unelevated, via `explorer.exe`) so its `tools\chathistory` copy is refreshed. No new fallback code was added. The rule is also in `.github/copilot-instructions.md`.
+- Why: reopened old chats showed empty per-response bars. The extension's footers exist only for live responses, so old chats rely on the tray's recorded history. The tray's bundled `chathistory.exe` was a 12/15 build that exits 2 for `usage-turns` on older chats, so `tray.log` showed `history_command_failed`. After the rebuild the main instance and Exp showed history bars for the old chats. A short `history_timeout` burst appeared afterwards, cleared by a tray refresh; its cause was not confirmed.
+- Limits: nothing detects a stale bundled CLI automatically; `CheckHistoryToolFresh` only warns when schema-10 support is missing. The exit-code-2 cause was inferred, not confirmed.

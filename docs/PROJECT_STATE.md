@@ -4,7 +4,7 @@ _Overwritten at the end of each working session; the detailed checklist lives in
 
 ## Current focus
 
-First-reply live-response bar fix (2026-12-19), version 0.1.32. The user observed a static 4-DIP blue pending bar in Exp. `CompactUsageView.Rebuild` did not call `UpdatePendingBarAnimation`; the worktree now updates the timer after each row rebuild. Corrected 0.1.32 is installed in Exp and hash-verified; new Exp PID 40216 launched. Live pulse/growth/completion handoff and main installation remain pending user validation. Main remains on 0.1.31. No commit or push.
+Empty usage bars in reopened old chats (2026-12-27), version 0.1.32. Cause: the tray's bundled `chathistory.exe` was a stale 12/15 build that exits 2 for `usage-turns` on older chats, so the tray had no history for them. Fix: rebuilt and restarted the tray (no code change). The user confirmed history bars in old chats in Exp and the main instance. A transient `history_timeout` alert cleared after a tray refresh; its cause is unconfirmed. Clean 0.1.32 is deployed in Exp (hash-verified). Main install of the current build is still pending approval. No commit or push; the instructions file, `docs/DECISIONS.md` and this file are edited but uncommitted.
 
 ## Verification this session
 
@@ -15,7 +15,9 @@ First-reply live-response bar fix (2026-12-19), version 0.1.32. The user observe
 
 ## Open tasks
 
-- Ask the user to verify live animation/height update/completion handoff in Exp; install into main only after acceptance, without closing running main VS unless explicitly approved.
+- Install into main only with explicit approval, without closing running main VS unless explicitly approved; verify the main install first.
+- After any CLI republish or toolkit pin bump, rebuild and restart the tray (see `docs/DECISIONS.md`, 2026-12-27).
+- Cause of the brief `history_timeout` burst (18:30-18:31Z) is unconfirmed; the alert clearing only after a manual tray refresh is unverified.
 - Why the affected chat has no session-index row is unresolved (upstream).
 - Phase 5 completion: final whole-phase review, details filters/export/settings live verification.
 - Do not infer universal GitHub subscription support, invoice accuracy, or equivalence between local credits and GitHub billing units.
