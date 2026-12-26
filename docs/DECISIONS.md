@@ -361,3 +361,8 @@ The user approved promoting live session cost beyond Exp. The EnableLiveSessionC
 ### Verification update (2026-12-19)
 
 Corrected 0.1.32 was installed into Exp; the installer confirmed the identity version and all six packaged assemblies matched the build. New Exp PID 40216 launched. Live pulse, growth and completion handoff remain unverified; main remains on 0.1.31.
+
+### 2026-12-26 - Toolkit moved to VERSION 4
+
+- Decision: the submodule pin moved from 148a0e9 to 891b13a (VERSION 4, adds chats that exist only in session-state folders, plus compaction and unattributed usage beside totals) and the CLI was republished into tools\chathistory. No adapter change: unknown fields are ignored, the reader uses the tool's total (not a sum of rows), and the tool sets truncated when a log is read only partly, which the reader already treats as capped.
+- Why: newer Visual Studio builds leave chats out of session-store.db, so the old CLI could not see them. Limits: compaction is now inside date-ranged totals while unattributed usage is not shown; 830 tests passed; live display of folder-only chats not yet confirmed by the user.
